@@ -113,3 +113,39 @@ class EarlyList:
         when = f", {site.date}" if site.date else ""
         stage = f", {site.stage[:20]}" if site.stage and "자치구" not in site.label else ""
         return f"{site.label} 근처: {site.name}({meters:.0f}m{when}{stage})"
+
+
+def main(argv: list[str] | None = None) -> int:
+    """발표 목록 근처 매물·경매를 보여 준다. --since 를 주면 그 날짜 이후 발표된 곳만(아침 브리핑 '새 발표' 확인용)."""
+    import argparse
+    import sys
+
+    from naver_land.kakao import KakaoGeocoder
+
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+    logging.basicConfig(level=logging.WARNING)
+    parser = argparse.ArgumentParser(description="발표 후보지·예정구역 근처 매물·경매")
+    parser.add_argument("--since", default="", help="YYYY-MM-DD — 이 날짜 이후 발표된 곳만")
+    args = parser.parse_args(argv)
+    geocoder = KakaoGeocoder()
+    early = EarlyList.load(geocoder)
+    if args.since:
+        early = EarlyList([s for s in early.sites if s.date and s.date >= args.since])
+    print(f"[발표 목록] {len(early.sites)}곳{' (' + args.since + ' 이후)' if args.since else ''}")
+    villa_path = PROJECT_ROOT / "data" / "villa" / "candidates_latest.csv"
+    for row in _rows(villa_path) if villa_path.exists() else []:
+        text = early.signal(row.get("위도"), row.get("경도"))
+        if text:
+            print(f"매매 {row.get('매물번호')} {row.get('지역')} {row.get('동')} {row.get('가격(만원)')}만 | {text}")
+    auctions = sorted((PROJECT_ROOT / "data" / "auction").glob("candidates_2*.csv"))
+    for row in _rows(auctions[-1]) if auctions else []:
+        point = geocoder.geocode(str(row.get("주소") or ""))
+        text = early.signal(point["lat"], point["lng"]) if point else ""
+        if text and row.get("1차판정") != "탈락":
+            print(f"경매 {row.get('사건번호')} {row.get('매각기일')} {row.get('주소', '')[:30]} | {text}")
+    geocoder.save()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
