@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
     with open_lookup() as lookup:
         for index, (no, jibun) in enumerate(targets, start=1):
             if lookup.blocked:
-                log.error("[재개발닷컴 확인] 봇 검사로 %d/%d 에서 멈춤 — 남은 건 내일", index - 1, len(targets))
+                log.error("[재개발닷컴 확인] 봇 검사로 %d/%d 에서 멈춤 — 남은 건 다음 다시 조회(11·15·19시)", index - 1, len(targets))
                 break
             result = lookup.search(jibun)
             if result["판정"] == VERDICT_UNKNOWN and result.get("오류"):

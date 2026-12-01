@@ -111,7 +111,7 @@ class JaegebalLookup:
             return False
         if is_block_page(text):
             if not self.blocked:
-                log.error("재개발닷컴 봇 검사 화면 — 오늘은 더 접속하지 않는다(우회하지 않음). 저장된 결과만 쓴다")
+                log.error("재개발닷컴 봇 검사 화면 — 이번 실행은 여기서 멈춘다(우회하지 않음). 저장된 결과만 쓰고, 낮 11·15·19시에 다시 본다")
             self.blocked = True
         return self.blocked
 
