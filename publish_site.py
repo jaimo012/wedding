@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
 import shutil
@@ -240,6 +241,12 @@ def main() -> int:
     SITE_DIR.mkdir(parents=True, exist_ok=True)
     for name in WEB_FILES:
         shutil.copyfile(WEB_DIR / name, SITE_DIR / name)
+    # 브라우저·깃허브 캐시 때문에 '새 화면 + 옛 스타일'이 섞이지 않게 파일 내용 해시를 주소에 붙인다(2026-12-01 실제로 섞임)
+    index = (SITE_DIR / "index.html").read_text(encoding="utf-8")
+    for name in ("style.css", "app.js"):
+        digest = hashlib.md5((SITE_DIR / name).read_bytes()).hexdigest()[:8]
+        index = index.replace(f'"{name}"', f'"{name}?v={digest}"')
+    (SITE_DIR / "index.html").write_text(index, encoding="utf-8")
     (SITE_DIR / "data.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (SITE_DIR / ".nojekyll").write_text("", encoding="utf-8")
     analyzed = sum(1 for item in villa if item["detail"])

@@ -82,9 +82,17 @@ body {
 }
 .chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 700; }
 .chip .n { color: var(--mute); font-weight: 500; margin-left: 3px; }
-.group-head { display: flex; align-items: center; gap: 8px; }
-.mini-link { font: inherit; font-size: 12px; font-weight: 700; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
-.mini-link:hover { text-decoration: underline; }
+.group-head { display: flex; align-items: center; gap: 6px; }
+.group-head .spacer { flex: 1; }
+.mini-link {
+  font: inherit; font-size: 11.5px; font-weight: 700; line-height: 1; letter-spacing: -0.01em;
+  color: var(--accent); background: var(--accent-soft); border: 1px solid transparent;
+  border-radius: 999px; padding: 5px 10px; cursor: pointer; transition: border-color .15s ease, background .15s ease;
+}
+.mini-link:hover { border-color: var(--accent); }
+.mini-link:active { transform: translateY(1px); }
+.mini-link.subtle { color: var(--mute); background: transparent; border-color: var(--line); }
+.mini-link.subtle:hover { color: var(--ink); border-color: var(--mute); }
 .zone-picker { display: grid; gap: 8px; }
 .zone-picker h3 { margin-bottom: 0; }
 .zone-hint { margin: 0; font-size: 12px; color: var(--mute); }
