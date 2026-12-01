@@ -140,6 +140,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 14px 20px 40px; }
 .reason { font-size: 12px; color: var(--mute); }
 .note { font-size: 13px; background: color-mix(in srgb, var(--star) 12%, transparent); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; }
 .note.warn-note { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--ink); }
+.note.good-note { background: color-mix(in srgb, var(--good) 12%, transparent); color: var(--ink); }
+.reason.good-text { color: var(--good); }
 .links { display: flex; flex-wrap: wrap; gap: 6px; }
 .links a, .links button {
   font: inherit; font-size: 12px; font-weight: 700; text-decoration: none; color: var(--ink);
@@ -223,6 +225,19 @@ dialog.detail::backdrop { background: rgba(10,14,30,.45); }
 .seg.on { background: var(--accent); color: #fff; }
 .seg.drop.on { background: var(--bad); }
 .detail-section textarea { width: 100%; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+
+/* 비공개 자료함 */
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.gallery figure { margin: 0; }
+.gallery img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; }
+.gallery figcaption { font-size: 11px; color: var(--mute); margin-top: 2px; }
+details.doc { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin-top: 6px; }
+details.doc summary { cursor: pointer; font-weight: 700; font-size: 13px; }
+details.doc pre { white-space: pre-wrap; font: inherit; font-size: 12px; max-height: 360px; overflow: auto; margin: 6px 0 0; }
+dialog.image-viewer { padding: 0; border: 0; background: transparent; max-width: 96vw; max-height: 94vh; }
+dialog.image-viewer img { max-width: 96vw; max-height: 94vh; border-radius: 12px; display: block; }
+dialog.image-viewer .detail-close { position: absolute; top: 10px; right: 10px; }
+dialog.image-viewer::backdrop { background: rgba(5, 8, 20, .8); }
 
 /* 지도 */
 .map-wrap { display: grid; gap: 8px; }

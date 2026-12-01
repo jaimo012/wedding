@@ -26,7 +26,8 @@ const MAX_TEXT = 2000;
 /** 처음 한 번 편집기에서 실행: 시트 권한 승인 + 머리줄 만들기. */
 function setup() {
   const sheet = getSheet();
-  console.log('준비 완료: ' + sheet.getName() + ' / ' + SpreadsheetApp.getActiveSpreadsheet().getUrl());
+  const root = mediaRoot();  // 드라이브 권한 승인 + 자료함 폴더 만들기
+  console.log('준비 완료: ' + sheet.getName() + ' / 자료함 ' + root.getUrl());
 }
 
 function doGet() {
@@ -51,6 +52,16 @@ function doPost(e) {
       const rows = listRows();
       console.log('list ' + rows.length + '행 (' + (Date.now() - started) + 'ms)');
       return jsonOut({ ok: true, rows: rows });
+    }
+    if (body.action === 'upload') {
+      const saved = withRetry(function () { return saveMedia(body); });
+      console.log('upload ' + body.id + ' ' + body.name + ' (' + (Date.now() - started) + 'ms)');
+      return jsonOut({ ok: true, saved: saved });
+    }
+    if (body.action === 'media') {
+      const files = listMedia(cleanText(body.id, 80));
+      console.log('media ' + body.id + ' ' + files.length + '개 (' + (Date.now() - started) + 'ms)');
+      return jsonOut({ ok: true, files: files });
     }
     if (body.action === 'save') {
       const who = cleanText(body.who, 20);
@@ -139,6 +150,67 @@ function listRows() {
       note: row[HEADERS.indexOf('의견')], at: row[HEADERS.indexOf('판단일')],
     };
   }).filter(function (row) { return row.id && (row.decision || row.reasons.length || row.note); });
+}
+
+/* ---------- 비공개 자료함(드라이브) ----------
+ * 매물별 폴더: '재개발 후보 보드 자료' / {매물ID} / 파일.
+ * 사진(로드뷰·재개발닷컴 화면·경매 사진)과 비공개 글(임차인 실명 등 private.json)을 둔다.
+ * 공개 사이트·깃에는 올리지 않는 자료라, 비밀 문구가 맞을 때만 쓰고 읽는다. */
+const MEDIA_ROOT_NAME = '재개발 후보 보드 자료';
+const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
+const MAX_LIST_BYTES = 12 * 1024 * 1024;
+
+function mediaRoot() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('MEDIA_ROOT_ID');
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (error) { console.warn('자료함 폴더를 못 찾음 — 새로 만든다'); }
+  }
+  const folder = DriveApp.createFolder(MEDIA_ROOT_NAME);
+  props.setProperty('MEDIA_ROOT_ID', folder.getId());
+  return folder;
+}
+
+function itemFolder(itemId, create) {
+  const name = String(itemId).replace(/[\\/:*?"<>|]/g, '_');
+  const root = mediaRoot();
+  const found = root.getFoldersByName(name);
+  if (found.hasNext()) return found.next();
+  return create ? root.createFolder(name) : null;
+}
+
+function saveMedia(body) {
+  const itemId = cleanText(body.id, 80);
+  const name = String(body.name || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
+  if (!itemId || !name || typeof body.data !== 'string') throw new Error('id·name·data 필요');
+  const bytes = Utilities.base64Decode(body.data);
+  if (bytes.length > MAX_MEDIA_BYTES) throw new Error('파일이 너무 큼: ' + bytes.length);
+  const folder = itemFolder(itemId, true);
+  const old = folder.getFilesByName(name);
+  while (old.hasNext()) old.next().setTrashed(true);
+  const blob = Utilities.newBlob(bytes, String(body.mime || 'application/octet-stream'), name);
+  const file = folder.createFile(blob);
+  if (body.note) file.setDescription(String(body.note).slice(0, 500));
+  return { name: name, bytes: bytes.length };
+}
+
+function listMedia(itemId) {
+  const folder = itemId ? itemFolder(itemId, false) : null;
+  if (!folder) return [];
+  const out = [];
+  let total = 0;
+  const files = folder.getFiles();
+  while (files.hasNext()) {
+    const file = files.next();
+    const blob = file.getBlob();
+    const size = file.getSize();
+    if (total + size > MAX_LIST_BYTES) { out.push({ name: file.getName(), skipped: true }); continue; }
+    total += size;
+    out.push({ name: file.getName(), mime: blob.getContentType(), note: file.getDescription() || '',
+      updated: file.getLastUpdated().toISOString(), data: Utilities.base64Encode(blob.getBytes()) });
+  }
+  out.sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+  return out;
 }
 
 function withRetry(fn) {

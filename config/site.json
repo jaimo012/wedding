@@ -1,0 +1,4 @@
+{
+  "_설명": "공개 사이트 표시 범위. mode 가 'sample' 이면 data/sample/villa_ids.txt·auction_keys.txt 에 적힌 샘플만 싣는다(1차 런칭 전, 2026-12-01 알파 결정). 런칭할 때 'all' 로 바꾼다.",
+  "mode": "sample"
+}

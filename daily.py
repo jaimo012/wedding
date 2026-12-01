@@ -117,11 +117,17 @@ def main() -> int:
         steps.append(run_step("빌라 구역 판정", ["-m", "naver_land.zone_tag", "--track-state"]))
         # 상세 분석: 신규·변동 먼저, 하루 상한 안에서 아직 못 본 후보를 채운다
         steps.append(run_step("빌라 상세 분석", ["-m", "naver_land.villa_detail", "--limit", "1200"]))
+        # 구역 안/밖 최종 확인은 재개발닷컴 지번 검색(알파 원칙), 그다음 구역 안 후보 로드뷰 미리 찍기
+        steps.append(run_step("빌라 재개발닷컴 확인", ["-m", "naver_land.villa_jaegebal", "--limit", "1500"]))
+        steps.append(run_step("빌라 로드뷰 미리 찍기", ["-m", "naver_land.roadview", "--limit", "150"]))
         villa_candidates = read_csv(PROJECT_ROOT / "data" / "villa" / "candidates_latest.csv")
     auction_candidates: list[dict[str, str]] = []
     if not args.skip_auction:
         steps.append(run_step("오늘의경매 수집", ["-m", "auction.today77"]))
-        auction_candidates = read_csv(PROJECT_ROOT / "data" / "auction" / f"candidates_{today:%Y%m%d}.csv")
+        candidates_path = PROJECT_ROOT / "data" / "auction" / f"candidates_{today:%Y%m%d}.csv"
+        # 법원 문서(사건 화면·현황조사서·매각물건명세서). 감정평가서는 자동 조회가 막혀 있어 사람이 연다.
+        steps.append(run_step("경매 법원 문서", ["-m", "auction.court_docs", "--input", str(candidates_path), "--limit", "120"]))
+        auction_candidates = read_csv(candidates_path)
     if not args.skip_publish:
         steps.append(publish_site(today))
 

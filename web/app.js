@@ -457,7 +457,9 @@
   function analysisBadge(item) {
     const status = detailStatusOf(item);
     const cls = { "통과": "good", "확인": "warn", "탈락": "bad" }[status] ?? "";
-    return el("span", { class: `badge ${cls}`, title: "상세 분석 판정", text: status === "분석 전" ? "분석 전" : `상세 ${status}` });
+    const what = item.kind === "auction" ? "문서" : "상세";
+    return el("span", { class: `badge ${cls}`, title: item.kind === "auction" ? "법원 문서 분석 판정" : "네이버 상세 분석 판정",
+      text: status === "분석 전" ? "분석 전" : `${what} ${status}` });
   }
   const confirmedByJaegebal = (item) => String(item.zoneSource || "").startsWith("재개발닷컴");
   function zoneBadge(item) {
@@ -535,6 +537,7 @@
       (item.priceHistory || []).length > 1 ? el("div", { class: "reason", text: `가격 이력 ${historyLine(item)}` }) : null,
       facts, detailFacts, zoneLine,
       d?.drops?.length ? el("div", { class: "note warn-note", text: `상세 탈락: ${d.drops.join(" · ")}` }) : null,
+      item.roadview ? el("div", { class: `reason${item.roadview.grade === "좋음" ? " good-text" : ""}`, text: `로드뷰 ${item.roadview.grade}: ${item.roadview.note}` }) : null,
       d?.checks?.length ? el("div", { class: "reason", text: `상세 확인: ${d.checks.join(" · ")}` }) : null,
       item.gone ? el("div", { class: "note warn-note", text: `${item.gone} 수집부터 목록에 없어 — 거래됐거나 내렸을 가능성` }) : null,
       item.buyWarning ? el("div", { class: "note warn-note", text: `⚠ ${item.buyWarning}` }) : null,
@@ -563,6 +566,9 @@
         `${item.zoneStage ? ` · ${item.zoneStage}` : ""}${item.zoneType ? ` (${item.zoneType})` : ""}`) : null,
       item.early ? el("div", { class: "zone" }, el("b", { text: "같은 동 초기 구역 " }), zoneButtons(item.early)) : null,
       item.buyWarning ? el("div", { class: "note warn-note", text: `⚠ ${item.buyWarning}` }) : null,
+      item.analysis?.drops?.length ? el("div", { class: "note warn-note", text: `문서 탈락: ${item.analysis.drops.join(" · ")}` }) : null,
+      item.analysis?.checks?.length ? el("div", { class: "reason", text: `문서 확인: ${item.analysis.checks.join(" · ")}` }) : null,
+      item.analysis?.goods?.length ? el("div", { class: "reason good-text", text: `좋은 점: ${item.analysis.goods.join(" · ")}` }) : null,
       left !== null && left <= 14 && left >= 0 ? el("div", { class: "reason", text: "기일 2주 이내 — 조사 시간 부족 주의" }) : null,
       item.reason ? el("div", { class: "reason", text: item.reason }) : null,
     ];
@@ -689,6 +695,12 @@
           ["입주", [d.moveIn, d.moveInTalk].filter(Boolean).join(" · ")], ["대지지분", d.landShareSqm ? `${d.landShareSqm}㎡ (${(d.landShareSqm / 3.3058).toFixed(1)}평)` : ""],
           ["한줄 특징", d.headline], ["중개사 설명", d.description ? el("div", { class: "desc", text: d.description }) : ""],
         ])) : section("상세 분석", el("p", { class: "hint", text: "아직 상세를 못 받은 매물이야 — 매일 새벽 순서대로 분석해." })));
+      const rv = item.roadview;
+      body.push(section("로드뷰 현황", rv
+        ? el("div", { class: `note ${rv.grade === "탈락" || rv.grade === "감점" ? "warn-note" : rv.grade === "좋음" ? "good-note" : ""}` },
+          el("b", { text: `${rv.grade || "평가"} ` }), rv.note || "", rv.shot ? ` (촬영 ${rv.shot})` : "")
+        : el("p", { class: "hint", text: "아직 로드뷰 평가 전이야 — 상세 통과·구역 안 매물부터 매일 새벽 찍어서 아침에 평가해." }),
+        item.lat && item.lng ? el("div", { class: "links" }, el("a", { href: `https://map.kakao.com/link/roadview/${item.lat},${item.lng}`, target: "_blank", rel: "noopener", text: "로드뷰 직접 보기" })) : null));
       if (d?.realtor) body.push(section("중개사", kv([
         ["사무소", d.realtor], ["대표", d.realtorCeo],
         ["전화", d.realtorPhone ? d.realtorPhone.split(" / ").flatMap((phone, i) => [i ? " / " : null,
@@ -734,11 +746,78 @@
       ]), el("p", { class: "hint", text: item.zone && item.zone !== "재개발닷컴 확인"
         ? "재개발닷컴 지번 검색 결과야(자동). 최종은 구청 고시로 확인해."
         : "지번을 못 뽑았거나 검색이 안 된 주소야. 재개발닷컴에서 직접 확인해." })));
-      body.push(section("문서 분석", el("p", { class: "hint", text: item.analysis ? "" : "매각물건명세서·감정평가서·현황조사서 분석은 준비 중이야." })));
+      const a = item.analysis;
+      body.unshift(a && a.status !== "분석 전" ? section(`법원 문서 분석 — ${a.status}${a.fetched ? ` (${a.fetched} 기준)` : ""}`,
+        a.drops?.length ? el("div", { class: "note warn-note", text: `탈락: ${a.drops.join(" · ")}` }) : null,
+        a.checks?.length ? el("div", { class: "note", text: `확인할 것: ${a.checks.join(" · ")}` }) : null,
+        a.goods?.length ? el("div", { class: "note good-note", text: `좋은 점: ${a.goods.join(" · ")}` }) : null,
+        kv([
+          ["점유", a.occupancy], ["임차인", (a.tenants || []).length
+            ? a.tenants.map((t) => `전입 ${t.전입일 || "미상"} · 보증금 ${t.보증금}${t.확정일자 ? ` · 확정 ${t.확정일자}` : ""}`).join(" / ") : "현황조사상 없음"],
+          ["매각물건명세서", a.specState === "열람" ? `열람 — 최선순위 ${a.seniorDate || "미기재"}` : a.specState === "미공개" ? "아직 미공개(매각기일 약 1주 전 공개)" : a.specState],
+          ["물건 상태", a.caseState], ["최근 입찰", a.recentBid], ["청구금액", a.claim],
+          ["당사자", Object.entries(a.roles || {}).map(([k, v]) => `${k} ${v}`).join(", ")],
+          ["감정평가서", "감정평가사협회가 자동 조회를 막아 필요하면 직접 열람"],
+        ])) : section("법원 문서 분석", el("p", { class: "hint", text: a?.checks?.[0] || "아직 법원 문서를 못 받은 물건이야." })));
     }
+    body.push(mediaSection(item));
     body.push(reviewSection(item));
     body.push(section("링크", el("div", { class: "links" }, itemLinks(item))));
     dialog.replaceChildren(el("div", { class: "detail-inner" }, head, el("div", { class: "detail-body" }, body)));
+  }
+
+  /* ---------- 비공개 자료함(로드뷰·재개발닷컴 화면·법원 문서 원문·임차인 실명) ---------- */
+  // 공개 사이트·저장소에는 없다. '시트 연결'한 브라우저에서만 구글 드라이브 자료함을 불러온다.
+  const mediaCache = {};
+  function mediaSection(item) {
+    const box = el("div", { class: "media-box" });
+    const wrap = section("자료(비공개)", box);
+    if (!syncReady()) {
+      box.append(el("p", { class: "hint", text: "로드뷰·재개발닷컴 화면·법원 문서 원문·임차인 실명은 '시트 연결'한 브라우저에서만 보여(필터 → 시트 연결)." }));
+      return wrap;
+    }
+    const draw = (files) => {
+      if (!files.length) { box.replaceChildren(el("p", { class: "hint", text: "아직 쌓인 자료가 없어 — 새벽 자동 실행 때 모아서 올려." })); return; }
+      const images = files.filter((f) => /^image\//.test(f.mime || "") && f.data);
+      const texts = files.filter((f) => /^text\//.test(f.mime || "") && f.data);
+      const priv = files.find((f) => f.name === "private.json" && f.data);
+      const parts = [];
+      if (images.length) parts.push(el("div", { class: "gallery" }, images.map((f) => {
+        const src = `data:${f.mime};base64,${f.data}`;
+        return el("figure", {}, el("img", { src, alt: f.name, loading: "lazy", onclick: () => openImage(src, f.name) }),
+          el("figcaption", { text: f.name.replace(/\.[^.]+$/, "").replace(/_/g, " ") }));
+      })));
+      if (priv) {
+        try {
+          const info = JSON.parse(decodeBase64Utf8(priv.data));
+          if ((info.임차인 || []).length) parts.push(kv(info.임차인.map((t, i) => [`임차인 ${i + 1}`,
+            `${t.이름 || "?"} · ${t.구분 || ""} · 전입 ${t.전입일 || "미상"} · 보증금 ${t.보증금 || "미상"}${t.차임 ? ` · 차임 ${t.차임}` : ""}${t.확정일자 ? ` · 확정 ${t.확정일자}` : ""}`])));
+        } catch { /* 깨진 파일은 건너뛴다 */ }
+      }
+      for (const f of texts) parts.push(el("details", { class: "doc" }, el("summary", { text: `${f.name.replace(/\.txt$/, "")} 원문` }),
+        el("pre", { text: decodeBase64Utf8(f.data) })));
+      const skipped = files.filter((f) => f.skipped).length;
+      if (skipped) parts.push(el("p", { class: "hint", text: `용량이 커서 ${skipped}개는 못 불러왔어(드라이브 자료함에서 직접 보기).` }));
+      box.replaceChildren(...parts);
+    };
+    if (mediaCache[item.id]) { draw(mediaCache[item.id]); return wrap; }
+    box.append(el("p", { class: "hint", text: "자료 불러오는 중…" }));
+    callSheet({ action: "media", id: item.id })
+      .then((result) => { mediaCache[item.id] = result.files || []; if (detailItem?.id === item.id) draw(mediaCache[item.id]); })
+      .catch(() => box.replaceChildren(el("p", { class: "hint", text: "자료함을 못 불러왔어 — 잠시 뒤 다시 열어 봐." })));
+    return wrap;
+  }
+  function decodeBase64Utf8(data) {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+  function openImage(src, name) {
+    const viewer = el("dialog", { class: "image-viewer" }, el("img", { src, alt: name }),
+      el("button", { class: "detail-close", type: "button", text: "✕", "aria-label": "닫기", onclick: () => viewer.close() }));
+    viewer.addEventListener("close", () => viewer.remove());
+    viewer.addEventListener("click", (e) => { if (e.target === viewer) viewer.close(); });
+    document.body.append(viewer);
+    viewer.showModal();
   }
   function openDetail(item) {
     detailItem = item;
@@ -1013,7 +1092,9 @@
     const stat = (value, label, alert = false) => el("div", { class: `stat${alert ? " alert" : ""}` }, el("b", { text: value }), el("span", { text: label }));
     $("#stats").replaceChildren(...[stat(newVilla, "매매 신규·변동"), stat(newAuction, "경매 신규·변동"), stat(inside, "매매 구역 안"),
       stat(soon, "경매 2주 이내"), favGone ? stat(favGone, "관심 중 내려감", true) : null].filter(Boolean));
-    $("#updated").textContent = `갱신 ${data.updated} · 1차 자동 판정`;
+    $("#updated").textContent = data.mode === "sample"
+      ? `1차 런칭 전 샘플 미리보기 — 매매 ${data.villa.length} · 경매 ${data.auction.length}건만 · 갱신 ${data.updated}`
+      : `갱신 ${data.updated} · 1차 자동 판정`;
   }
   async function start() {
     bindInputs(); sparkle();

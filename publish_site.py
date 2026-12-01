@@ -21,6 +21,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from auction.court_docs import doc_path
+from auction.doc_analysis import analyze
 from naver_land.zone_tag import classify_stage
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -143,6 +145,13 @@ def villa_detail(details: dict[str, Any], article_no: str) -> dict[str, Any] | N
     return {site_key: entry.get(key) for key, site_key in DETAIL_FIELDS.items() if entry.get(key) not in (None, "", [])}
 
 
+def read_lines(path: Path) -> list[str]:
+    """한 줄에 하나씩 적힌 목록(BOM·빈 줄 무시). 없으면 빈 목록."""
+    if not path.exists():
+        return []
+    return [line.strip().lstrip("﻿") for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
 def load_json(path: Path) -> dict[str, Any]:
     """JSON 파일을 읽는다. 없거나 깨졌으면 빈 사전."""
     try:
@@ -249,18 +258,36 @@ def main() -> int:
         return 1
     details = load_json(VILLA_DETAILS)
     jaegebal = load_json(VILLA_JAEGEBAL)
+    roadview_notes = load_json(PROJECT_ROOT / "data" / "roadview" / "notes.json")
     villa = []
     for row in read_csv(VILLA_CANDIDATES):
         item = villa_item(row)
         item["detail"] = villa_detail(details, row.get("매물번호", ""))
         apply_jaegebal(item, jaegebal.get(str(row.get("매물번호", ""))))
+        rv = roadview_notes.get(str(row.get("매물번호", "")))
+        if rv:  # 사진은 올리지 않고 Chatty 한 줄 평·등급·촬영 연월만
+            item["roadview"] = {k_site: rv.get(k) for k, k_site in (("등급", "grade"), ("평", "note"), ("촬영", "shot"), ("본날", "seen"))}
         villa.append(item)
-    auction = [auction_item(r) for r in read_csv(latest_auction_candidates())]
+    auction = []
+    for row in read_csv(latest_auction_candidates()):
+        item = auction_item(row)
+        doc = load_json(doc_path(row.get("사건키", ""))) if row.get("사건키") else {}
+        item["analysis"] = analyze(doc) if doc else None  # 법원 문서 분석(이름 없는 요약만)
+        auction.append(item)
+    mode = load_json(PROJECT_ROOT / "config" / "site.json").get("mode", "all")
+    if mode == "sample":
+        villa_ids = set(read_lines(PROJECT_ROOT / "data" / "sample" / "villa_ids.txt"))
+        auction_keys = set(read_lines(PROJECT_ROOT / "data" / "sample" / "auction_keys.txt"))
+        villa = [item for item in villa if item["id"].split(":", 1)[1] in villa_ids]
+        auction = [item for item in auction if item["id"].split(":", 1)[1] in auction_keys]
     live_ids = {item["id"] for item in villa}
     gone = [g for g in gone_villa_items(VILLA_STATE, date.today()) if g["id"] not in live_ids]
+    if mode == "sample":
+        gone = [g for g in gone if g["id"].split(":", 1)[1] in villa_ids]
     data = {
         "updated": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "today": date.today().isoformat(),
+        "mode": mode,
         "villa": villa,
         "auction": auction,
         "gone": gone,
@@ -277,7 +304,8 @@ def main() -> int:
     (SITE_DIR / "data.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (SITE_DIR / ".nojekyll").write_text("", encoding="utf-8")
     analyzed = sum(1 for item in villa if item["detail"])
-    print(f"[사이트] {SITE_DIR} — 매매 {len(villa)}건(상세 분석 {analyzed}건), 경매 {len(auction)}건, 최근 내려간 매매 {len(gone)}건")
+    print(f"[사이트] {SITE_DIR} — 표시 범위 {mode}, 매매 {len(villa)}건(상세 분석 {analyzed}건), 경매 {len(auction)}건, "
+          f"최근 내려간 매매 {len(gone)}건")
     return 0
 
 
