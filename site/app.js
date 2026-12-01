@@ -933,6 +933,13 @@
       const panel = $("#filters"); panel.hidden = !panel.hidden;
       $("#filterToggle").setAttribute("aria-expanded", String(!panel.hidden));
     });
+    // 지역 전체 선택: 지금 탭에 있는 지역을 모두 고른다(여기서 몇 개만 빼고 보기 쉽게). 모두 해제 = 지역 조건 없음.
+    $("#regionAll").addEventListener("click", () => {
+      ui.regions = [...new Set(baseItems().map((i) => i.region).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));
+      refresh();
+      toast(`지역 ${ui.regions.length}곳 모두 골랐어 — 빼고 싶은 지역을 눌러`);
+    });
+    $("#regionNone").addEventListener("click", () => { ui.regions = []; refresh(); });
     $("#exportFeedback").addEventListener("click", exportFeedback);
     $("#syncSetup").addEventListener("click", setupSync);
     $("#emptyReset").addEventListener("click", () => $("#resetFilters").click());

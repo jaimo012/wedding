@@ -82,6 +82,9 @@ body {
 }
 .chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 700; }
 .chip .n { color: var(--mute); font-weight: 500; margin-left: 3px; }
+.group-head { display: flex; align-items: center; gap: 8px; }
+.mini-link { font: inherit; font-size: 12px; font-weight: 700; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.mini-link:hover { text-decoration: underline; }
 .zone-picker { display: grid; gap: 8px; }
 .zone-picker h3 { margin-bottom: 0; }
 .zone-hint { margin: 0; font-size: 12px; color: var(--mute); }

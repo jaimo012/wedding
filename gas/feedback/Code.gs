@@ -23,6 +23,12 @@ const FIELD_BY_HEADER = {
 const MAX_ROWS_PER_REQUEST = 500;
 const MAX_TEXT = 2000;
 
+/** 처음 한 번 편집기에서 실행: 시트 권한 승인 + 머리줄 만들기. */
+function setup() {
+  const sheet = getSheet();
+  console.log('준비 완료: ' + sheet.getName() + ' / ' + SpreadsheetApp.getActiveSpreadsheet().getUrl());
+}
+
 function doGet() {
   return jsonOut({ ok: true, service: 'wedding-feedback', time: new Date().toISOString() });
 }
