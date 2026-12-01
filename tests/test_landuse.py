@@ -48,3 +48,23 @@ class LandUseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KakaoPnuTest(unittest.TestCase):
+    def test_pnu_from_kakao_address(self):
+        from naver_land.kakao import pnu_from_address
+
+        self.assertEqual(pnu_from_address({"b_code": "1174010900", "mountain_yn": "N", "main_address_no": "29",
+                                           "sub_address_no": "13"}), "1174010900100290013")
+        self.assertEqual(pnu_from_address({"b_code": "1174010900", "mountain_yn": "Y", "main_address_no": "5",
+                                           "sub_address_no": ""}), "1174010900200050000")
+        self.assertEqual(pnu_from_address({"b_code": "", "main_address_no": "5"}), "")
+
+    def test_auction_signal_goes_first_within_group(self):
+        from auction.zone import lookup_order
+
+        rows = [{"1차판정": "통과", "매각기일": "2026-12-03", "토지이용계획": "재개발 관련 지정 없음"},
+                {"1차판정": "통과", "매각기일": "2026-12-20", "토지이용계획": "건축허가·착공제한지역"},
+                {"1차판정": "권리확인", "매각기일": "2026-12-02", "토지이용계획": "정비구역"}]
+        ordered = sorted(rows, key=lookup_order)
+        self.assertEqual([r["매각기일"] for r in ordered], ["2026-12-20", "2026-12-03", "2026-12-02"])

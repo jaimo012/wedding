@@ -12,6 +12,7 @@ from typing import Any
 
 from naver_land.jaegebal_lookup import lot_key
 from naver_land.kakao import KakaoGeocoder
+from naver_land.landuse import LandUseClient, signals, weak_signals
 from naver_land.vworld_zones import apply_vworld
 from naver_land.zone_judge import ZoneJudge, build_zone_judge
 from naver_land.zone_tag import GEO_DIR, VERDICT_INSIDE, classify_stage, judge_row
@@ -26,8 +27,10 @@ log = logging.getLogger("auction.zone_map")
 class MapZoner:
     """경매 주소 → 공공 지도 '안' 칸(아니면 None)."""
 
-    def __init__(self, geocoder: KakaoGeocoder | None = None, judge: ZoneJudge | None = None) -> None:
+    def __init__(self, geocoder: KakaoGeocoder | None = None, judge: ZoneJudge | None = None,
+                 landuse: LandUseClient | None = None) -> None:
         self.geocoder = geocoder if geocoder is not None else KakaoGeocoder()
+        self.landuse = landuse if landuse is not None else LandUseClient()
         self._judge = judge
         self.warned = False
         self.inside = 0
@@ -75,5 +78,16 @@ class MapZoner:
         point = self.geocoder.geocode(str(row.get("주소") or ""))
         return str((point or {}).get("jibun") or "")
 
+    def landuse_text(self, row: dict[str, Any]) -> str:
+        """브이월드 토지이용계획의 재개발 관련 지정(공식). 예: '정비구역 · 건축허가·착공제한지역'. 모르면 빈 문자열."""
+        point = self.geocoder.geocode(str(row.get("주소") or ""))
+        pnu = str((point or {}).get("pnu") or "")
+        if not pnu:
+            return ""
+        entries = self.landuse.fetch(pnu)
+        found = signals(entries) + [f"{w}(존치구역일 수 있음)" for w in weak_signals(entries)]
+        return " · ".join(found) if entries is not None and found else ("재개발 관련 지정 없음" if entries is not None else "")
+
     def save(self) -> None:
         self.geocoder.save()
+        self.landuse.save()

@@ -54,6 +54,16 @@ def clean_address(text: str) -> str:
     return head.strip()
 
 
+def pnu_from_address(address: dict[str, Any]) -> str:
+    """카카오 지번 주소 → 필지번호 19자리(법정동코드 10 + 산 1/2 + 본번 4 + 부번 4). 모르면 빈 문자열."""
+    code = str(address.get("b_code") or "")
+    main = str(address.get("main_address_no") or "")
+    if not re.fullmatch(r"\d{10}", code) or not main.isdigit():
+        return ""
+    sub = str(address.get("sub_address_no") or "0")
+    return f"{code}{'2' if address.get('mountain_yn') == 'Y' else '1'}{main.zfill(4)}{(sub if sub.isdigit() else '0').zfill(4)}"
+
+
 class KakaoGeocoder:
     """주소 → {'lat','lng','jibun','road'}. 캐시를 쓰고, 끝나면 save() 로 저장한다."""
 
@@ -76,8 +86,9 @@ class KakaoGeocoder:
         query = clean_address(address)
         if not query:
             return None
-        if query in self.cache:
-            return self.cache[query] or None
+        cached = self.cache.get(query)
+        if query in self.cache and (not cached or "pnu" in cached or not self.key):
+            return cached or None  # 필지번호(pnu)가 없는 옛 캐시는 키가 있으면 한 번 다시 받는다
         if not self.key:
             return None
         result = self._request(query)
@@ -103,6 +114,7 @@ class KakaoGeocoder:
                     "lat": float(doc["y"]), "lng": float(doc["x"]),
                     "jibun": ((doc.get("address") or {}).get("address_name") or ""),
                     "road": ((doc.get("road_address") or {}).get("address_name") or ""),
+                    "pnu": pnu_from_address(doc.get("address") or {}),
                 }
             except urllib.error.HTTPError as error:
                 if error.code in (401, 403):

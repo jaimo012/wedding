@@ -265,6 +265,9 @@ def auction_item(row: dict[str, str]) -> dict[str, Any]:
         "zone": "밖" if row.get("구역판정") == "초기구역 같은 동" else row.get("구역판정", ""),
         "zoneSource": row.get("구역근거") or ("재개발닷컴 지번 확인" if row.get("구역판정") in ("안", "밖", "초기구역 같은 동") else ""),
         "zoneWait": row.get("구역단계", "") if row.get("구역판정") == "재개발닷컴 확인" else "",
+        "landUse": ({"signals": [] if row.get("토지이용계획") == "재개발 관련 지정 없음"
+                                 else [s for s in row.get("토지이용계획", "").split(" · ") if s], "weak": []}
+                    if row.get("토지이용계획") else None),
         "zoneName": row.get("구역명", ""),
         "zoneType": row.get("구역유형", ""),
         "zoneStage": row.get("구역단계", ""),
