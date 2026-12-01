@@ -1,6 +1,8 @@
 name: 웹 페이지 배포
 
 # 수집은 PC 에서 돈다(네이버가 데이터센터 접속을 막는다). 여기서는 PC 가 올린 site/ 만 배포한다.
+# 올리기(build)와 배포(deploy)를 다른 작업으로 나눈다 — 한 작업 안에서 올리자마자 배포하면
+# 깃허브가 올린 파일을 아직 못 보여 줘서 'No artifacts named github-pages' 로 가끔 실패했다(2026-12-01 2회).
 on:
   push:
     branches: [main]
@@ -14,19 +16,24 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
