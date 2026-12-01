@@ -26,7 +26,8 @@ from naver_land.zone_tag import (
     STAGE_EARLY, VERDICT_CHECK_SITE, VERDICT_EARLY_SAME_DONG, VERDICT_INSIDE, VERDICT_OUTSIDE, classify_stage, load_early_zones,
 )
 
-AUCTION_ZONE_COLUMNS = ("지번", "구역판정", "구역명", "구역유형", "구역단계", "단계구분", "매수주의", "재개발닷컴링크", "구역근거", "토지이용계획", "발표후보지")
+AUCTION_ZONE_COLUMNS = ("지번", "구역판정", "구역명", "구역유형", "구역단계", "단계구분", "매수주의", "재개발닷컴링크", "구역근거", "토지이용계획", "발표후보지",
+                        "가까운역", "역거리m", "역보다높이m", "접근판정", "접근사유")
 NO_SIGNAL = "재개발 관련 지정 없음"
 WEAK_MARK = "(존치구역일 수 있음)"
 SOURCE_LANDUSE = "토지이용계획(브이월드 공식)"
@@ -93,12 +94,40 @@ def apply_public_data(fields: dict[str, str], row: dict[str, Any]) -> dict[str, 
     return fields
 
 
+def apply_access(targets: list[dict[str, Any]], map_zoner: Any, access_judge: Any, counts: dict[str, int]) -> list[dict[str, Any]]:
+    """역 접근성·언덕 기준(naver_land.access, 2026-12-02 알파 피드백) — 탈락이면 1차판정을 '탈락'으로 바꾸고 조회 대상에서 뺀다."""
+    geocoder = getattr(map_zoner, "geocoder", None)
+    if access_judge is None or geocoder is None:
+        return targets
+    if access_judge == "auto":
+        from naver_land.access import AccessJudge
+
+        access_judge = AccessJudge()
+    probes = []
+    for row in targets:
+        point = geocoder.geocode(str(row.get("주소") or "")) or {}
+        probes.append({"지역": row.get("지역", ""), "위도": point.get("lat", ""), "경도": point.get("lng", "")})
+    results = access_judge.judge_rows(probes)
+    access_judge.save()
+    kept = []
+    for row, result in zip(targets, results):
+        row.update({k: v for k, v in result.items() if k != "입주권확인"})
+        if result["접근판정"] == "탈락":
+            row["1차판정"] = "탈락"
+            row["판정사유"] = " · ".join(x for x in (row.get("판정사유", ""), result["접근사유"]) if x)
+            counts["탈락(역·언덕)"] = counts.get("탈락(역·언덕)", 0) + 1
+        else:
+            kept.append(row)
+    return kept
+
+
 def tag_auction_rows(
     rows: list[dict[str, Any]],
     map_zoner: Any | None = None,
     analysis_of: Callable[[str], dict[str, Any] | None] = load_analysis,
     dropped: set[str] | None = None,
     lookup_factory: Callable[[], Any] = open_lookup,
+    access_judge: Any = "auto",
 ) -> dict[str, int]:
     """탈락이 아닌 물건에 구역 칸을 채운다(행을 그대로 고친다). 판정별 개수를 돌려준다."""
     if dropped is None:
@@ -112,6 +141,7 @@ def tag_auction_rows(
     early_by_dong = load_early_zones()
     counts: dict[str, int] = {}
     targets = [r for r in rows if r.get("1차판정") != "탈락" and f"a:{r.get('사건키')}" not in dropped]
+    targets = apply_access(targets, map_zoner, access_judge, counts)
     rest: list[dict[str, Any]] = []
     landuse_text = getattr(map_zoner, "landuse_text", None)
     early_text = getattr(map_zoner, "early_text", None)

@@ -13,12 +13,14 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 PYTHON = PROJECT_ROOT / ".venv" / "Scripts" / "python.exe"
@@ -118,6 +120,8 @@ def main() -> int:
     if not args.skip_villa:
         steps.append(run_step("네이버 빌라 수집", ["-m", "naver_land.villa"]))
         steps.append(run_step("빌라 구역 판정", ["-m", "naver_land.zone_tag", "--track-state"]))
+        # 역 접근성·언덕(2026-12-02 알파 피드백 기준): 서울 역 800m 초과·역보다 30m 높음·구별 허용 역 밖 → 후보에서 뺌
+        steps.append(run_step("빌라 역·언덕 기준", ["-m", "naver_land.access"]))
         villa_candidates = read_csv(PROJECT_ROOT / "data" / "villa" / "candidates_latest.csv")
     if not args.skip_auction:
         # 경매가 재개발닷컴 하루 공용 한도(300회)를 매매보다 먼저 쓴다(2026-12-01 알파 결정).
@@ -170,5 +174,27 @@ def main() -> int:
     return 0
 
 
+LOCK_PATH = PROJECT_ROOT / "data" / "daily.lock"
+LOCK_MAX_AGE_SEC = 8 * 3600  # 예약 작업 실행 한도(PT7H)보다 길게 — 이보다 오래된 잠금은 죽은 실행이 남긴 것으로 본다
+
+
+@contextmanager
+def run_lock() -> Iterator[bool]:
+    """같은 수집이 두 번 겹쳐 돌지 않게 한다(손으로 돌린 실행과 새벽 3시 실행). 이미 돌고 있으면 False."""
+    if LOCK_PATH.exists() and time.time() - LOCK_PATH.stat().st_mtime < LOCK_MAX_AGE_SEC:
+        yield False
+        return
+    LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    LOCK_PATH.write_text(f"{os.getpid()} {datetime.now():%Y-%m-%d %H:%M}", encoding="utf-8")
+    try:
+        yield True
+    finally:
+        LOCK_PATH.unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    with run_lock() as acquired:
+        if not acquired:
+            print(f"[건너뜀] 다른 수집이 이미 돌고 있다: {LOCK_PATH.read_text(encoding='utf-8')}")
+            sys.exit(0)
+        sys.exit(main())

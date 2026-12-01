@@ -91,7 +91,7 @@ class AuctionFlowTest(unittest.TestCase):
             yield lookup
 
         tag_auction_rows(rows, map_zoner=FakeMapper({"map"}), analysis_of=analyses.get,
-                         dropped={"a:mine-drop"}, lookup_factory=factory)
+                         dropped={"a:mine-drop"}, lookup_factory=factory, access_judge=None)
         self.assertEqual(lookup.network_calls, ["가동 4", "가동 3"])  # 특수태그 없는 것 먼저, 임차인 확인된 것 다음
         by_key = {r["사건키"]: r for r in rows}
         self.assertEqual(by_key["map"]["구역판정"], "안")

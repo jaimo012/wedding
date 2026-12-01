@@ -121,6 +121,10 @@ def villa_item(row: dict[str, str]) -> dict[str, Any]:
         "firstPrice": to_number(row.get("처음가격")),
         "priceHistory": parse_price_history(row.get("가격이력", "")),
         "lastSeen": row.get("마지막확인", "") or str(row.get("수집시각", ""))[:10],
+        "station": " · ".join(x for x in (row.get("가까운역", ""), f"{row.get('역거리m')}m" if row.get("역거리m") else "",
+                                          f"역보다 {row.get('역보다높이m')}m" if row.get("역보다높이m") else "") if x),
+        "accessNote": row.get("접근사유", ""),
+        "rightsWarning": row.get("입주권확인", ""),
     }
 
 
