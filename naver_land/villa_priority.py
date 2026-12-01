@@ -77,6 +77,9 @@ def attractiveness(row: dict[str, Any], detail: dict[str, Any] | None) -> int:
     return score
 
 
-def priority_key(row: dict[str, Any], detail: dict[str, Any] | None) -> tuple[int, int, str]:
-    """정렬 키(작을수록 먼저): (키워드 없으면 1, -매력도, 매물번호)."""
-    return (0 if keyword_hits(row, detail) else 1, -attractiveness(row, detail), str(row.get("매물번호", "")))
+def priority_key(row: dict[str, Any], detail: dict[str, Any] | None, landuse_signals: list[str] | None = None) -> tuple[int, int, str]:
+    """정렬 키(작을수록 먼저): (단계, -매력도, 매물번호).
+    단계 0 = 토지이용계획에 재개발 관련 지정(정비구역·건축허가제한·모아타운 관리지역 등 — naver_land.landuse),
+    단계 1 = 설명에 재개발 관련 말, 단계 2 = 나머지(2026-12-01 알파: 초기 구역 검증 수단을 앞에 붙인다)."""
+    tier = 0 if landuse_signals else 1 if keyword_hits(row, detail) else 2
+    return (tier, -attractiveness(row, detail), str(row.get("매물번호", "")))

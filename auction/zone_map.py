@@ -70,5 +70,10 @@ class MapZoner:
             "구역근거": SOURCE_VWORLD_MAP if zone_type.startswith(VWORLD_KIND_PREFIXES) else SOURCE_SEOUL_MAP,
         }
 
+    def lot_address(self, row: dict[str, Any]) -> str:
+        """도로명뿐인 주소의 지번 주소(카카오, 캐시 우선). 모르면 빈 문자열 — 재개발닷컴은 지번으로만 찾는다."""
+        point = self.geocoder.geocode(str(row.get("주소") or ""))
+        return str((point or {}).get("jibun") or "")
+
     def save(self) -> None:
         self.geocoder.save()

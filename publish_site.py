@@ -66,6 +66,11 @@ def safe_link(value: str) -> str:
     return value if value and SAFE_LINK.match(value) else ""
 
 
+from naver_land.landuse import CACHE_PATH as LANDUSE_CACHE  # noqa: E402
+from naver_land.landuse import pnu_of, weak_signals  # noqa: E402
+from naver_land.landuse import signals as landuse_signals  # noqa: E402
+
+
 def villa_item(row: dict[str, str]) -> dict[str, Any]:
     """매매 후보 1건 → 공개용 항목."""
     return {
@@ -278,11 +283,15 @@ def main() -> int:
     details = load_json(VILLA_DETAILS)
     jaegebal = load_json(VILLA_JAEGEBAL)
     roadview_notes = load_json(PROJECT_ROOT / "data" / "roadview" / "notes.json")
+    landuse = load_json(LANDUSE_CACHE)
     villa = []
     for row in read_csv(VILLA_CANDIDATES):
         item = villa_item(row)
         item["detail"] = villa_detail(details, row.get("매물번호", ""))
         apply_jaegebal(item, jaegebal.get(str(row.get("매물번호", ""))))
+        entries = (landuse.get(pnu_of(details.get(str(row.get("매물번호", ""))))) or {}).get("지정")
+        if entries is not None:  # 브이월드 토지이용계획: 재개발 관련 지정(공식) — 조회한 필지만
+            item["landUse"] = {"signals": landuse_signals(entries), "weak": weak_signals(entries)}
         rv = roadview_notes.get(str(row.get("매물번호", "")))
         if rv:  # 사진은 올리지 않고 Chatty 한 줄 평·등급·촬영 연월만
             item["roadview"] = {k_site: rv.get(k) for k, k_site in (("등급", "grade"), ("평", "note"), ("촬영", "shot"), ("본날", "seen"))}

@@ -132,6 +132,8 @@ def main() -> int:
     if not args.skip_villa:
         # 상세(지번 얻기·대출 막힘 등) → 재개발닷컴 지번 확인(상세 통과·확인만) → 로드뷰(구역 안만). 밀린 물량은 상한으로 나눠 처리.
         steps.append(run_step("빌라 상세 분석", ["-m", "naver_land.villa_detail", "--limit", "800"]))
+        # 토지이용계획(브이월드 공식, 하루 한도 없음): 정비구역·건축허가제한 등 지정이 있으면 재개발닷컴 조회 1순위
+        steps.append(run_step("빌라 토지이용계획", ["-m", "naver_land.landuse", "--limit", "3000"]))
         # 재개발닷컴은 2026-12-01 봇 검사를 띄웠다 → 하루 공용 한도 300회(경매가 쓰고 남은 만큼)·4~8초 간격,
         # 검사 화면이 보이면 그 실행 중단(우회 금지). 순서: 설명에 재개발 키워드 → 매력도 순(naver_land.villa_priority)
         steps.append(run_step("빌라 재개발닷컴 확인", ["-m", "naver_land.villa_jaegebal", "--limit", "300"]))

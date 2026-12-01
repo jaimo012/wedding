@@ -19,6 +19,8 @@ from typing import Any
 
 from funnel import official_inside
 from naver_land.jaegebal_lookup import VERDICT_UNKNOWN, open_lookup
+from naver_land.landuse import CACHE_PATH as LANDUSE_CACHE
+from naver_land.landuse import pnu_of, signals
 from naver_land.villa_priority import priority_key
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -40,7 +42,7 @@ def load_json(path: Path) -> dict[str, Any]:
 
 
 def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], done: dict[str, Any], today: date,
-                 limit: int, dropped: set[str] | None = None) -> list[tuple[str, str]]:
+                 limit: int, dropped: set[str] | None = None, landuse: dict[str, Any] | None = None) -> list[tuple[str, str]]:
     """(매물번호, 지번) 목록. 깔때기: 상세 통과·확인이고 지번이 있고 내 판단 탈락이 아닌 것만.
     공공 지도(서울시 공식 지도·국토부 지도)가 '안'이면 묻지 않는다(2026-12-01 알파 결정 — 서울·경기 모두).
     순서: 설명에 재개발 관련 말이 있는 매물 → 매력도 점수 높은 순(naver_land.villa_priority)."""
@@ -63,7 +65,8 @@ def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], done: dict
                     continue
             except ValueError:
                 pass
-        todo.append((priority_key(row, detail), no, jibun))
+        found = signals(((landuse or {}).get(pnu_of(detail)) or {}).get("지정"))
+        todo.append((priority_key(row, detail, found), no, jibun))
     todo.sort()
     return [(no, jibun) for _, no, jibun in todo[:limit]]
 
@@ -88,7 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     today = date.today()
     from funnel import user_dropped_ids
 
-    targets = pick_targets(rows, details, done, today, args.limit, user_dropped_ids())
+    landuse = load_json(LANDUSE_CACHE)
+    targets = pick_targets(rows, details, done, today, args.limit, user_dropped_ids(), landuse)
     log.info("[재개발닷컴 확인] 지번 있는 후보 중 이번에 볼 것 %d건(상한 %d) / 이미 본 것 %d건", len(targets), args.limit, len(done))
     if not targets:
         return 0

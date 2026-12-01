@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from auction.zone_gate import load_analysis, tenant_cleared, waiting_reason
-from naver_land.jaegebal_lookup import VERDICT_IN, VERDICT_OUT, open_lookup
+from naver_land.jaegebal_lookup import VERDICT_IN, VERDICT_OUT, lot_key, open_lookup
 from naver_land.zone_tag import (
     STAGE_EARLY, VERDICT_CHECK_SITE, VERDICT_EARLY_SAME_DONG, VERDICT_INSIDE, VERDICT_OUTSIDE, classify_stage, load_early_zones,
 )
@@ -94,7 +94,10 @@ def tag_auction_rows(
         for row in rest:
             analysis = analysis_of(str(row.get("사건키", ""))) if row.get("1차판정") == "권리확인" else None
             allowed = tenant_cleared(row, analysis)
-            result = lookup.search(row.get("주소", ""), network=allowed)
+            address = str(row.get("주소") or "")
+            if not lot_key(address):  # 도로명뿐인 주소 → 카카오가 준 지번 주소로 찾는다
+                address = getattr(map_zoner, "lot_address", lambda _row: "")(row) or address
+            result = lookup.search(address, network=allowed)
             info = lookup.zone(result["구역번호"], network=allowed) if result.get("구역번호") else None
             fields = zone_fields(result, info, early_by_dong.get(row.get("동", ""), []))
             if fields["구역판정"] == VERDICT_CHECK_SITE and not allowed:
