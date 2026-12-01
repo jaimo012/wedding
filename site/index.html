@@ -68,7 +68,7 @@
     <div class="filter-group toggles">
       <label class="switch"><input type="checkbox" id="onlyNew"><span>신규·변동만</span></label>
       <label class="switch"><input type="checkbox" id="hideFirst"><span>1층 빼기</span></label>
-      <label class="switch"><input type="checkbox" id="onlyEarly"><span>초기 구역 있는 동만</span></label>
+      <label class="switch"><input type="checkbox" id="onlyEarly"><span>초기 단계 구역만</span></label>
       <label class="switch"><input type="checkbox" id="showHidden"><span>숨긴 것도 보기</span></label>
     </div>
     <div class="filter-actions">
@@ -87,6 +87,7 @@
   </div>
   <p class="result-line" id="resultLine"></p>
   <div id="list" class="cards"></div>
+  <div class="more-wrap"><button class="btn ghost" id="more" type="button" hidden>더 보기</button></div>
   <div class="empty" id="empty" hidden>
     <p id="emptyText">조건에 맞는 후보가 없어.</p>
     <button class="btn ghost" id="emptyReset" type="button">검색·필터 지우기</button>

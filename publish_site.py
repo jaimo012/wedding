@@ -80,7 +80,7 @@ def villa_item(row: dict[str, str]) -> dict[str, Any]:
         "direction": row.get("방향", ""),
         "confirmed": row.get("확인일자", ""),
         "tags": [t for t in (row.get("태그") or "").split("|") if t],
-        "feature": row.get("특징", ""),
+        "feature": (row.get("특징", "") or "")[:80],
         "lat": to_number(row.get("위도")),
         "lng": to_number(row.get("경도")),
         "verdict": row.get("1차판정", ""),
@@ -89,6 +89,8 @@ def villa_item(row: dict[str, str]) -> dict[str, Any]:
         "zoneName": row.get("구역명", ""),
         "zoneType": row.get("구역유형", ""),
         "zoneStage": row.get("구역단계", ""),
+        "stageClass": row.get("단계구분", ""),
+        "buyWarning": row.get("매수주의", ""),
         "early": row.get("같은동 초기구역", ""),
         "link": safe_link(row.get("링크", "")),
     }

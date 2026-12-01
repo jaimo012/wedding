@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from naver_land.zone_judge import ZONE_INSIDE, ZONE_NO_MAP, ZoneJudge, build_zone_judge
+from naver_land.zone_judge import ZONE_INSIDE, ZONE_JOIN as ZONE_JOIN_SEP, ZONE_NO_MAP, ZoneJudge, build_zone_judge
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VILLA_DIR = PROJECT_ROOT / "data" / "villa"
@@ -38,7 +38,7 @@ VERDICT_CHECK_SITE = "재개발닷컴 확인"
 VERDICT_EARLY_SAME_DONG = "초기구역 같은 동"
 CANDIDATE_VERDICTS = {VERDICT_INSIDE, VERDICT_NEAR, VERDICT_CHECK_SITE, VERDICT_EARLY_SAME_DONG}
 VERDICT_ORDER = {VERDICT_INSIDE: 0, VERDICT_NEAR: 1, VERDICT_EARLY_SAME_DONG: 2, VERDICT_CHECK_SITE: 3, VERDICT_OUTSIDE: 4}
-ZONE_COLUMNS = ("구역판정", "구역명", "구역유형", "구역단계", "경계거리m", "같은동 초기구역")
+ZONE_COLUMNS = ("구역판정", "구역명", "구역유형", "구역단계", "단계구분", "매수주의", "경계거리m", "같은동 초기구역")
 EARLY_ZONES_PATH = PROJECT_ROOT / "data" / "jaegebal" / "early_zones.csv"
 
 
@@ -90,6 +90,46 @@ def judge_row(judge: ZoneJudge, row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+STAGE_EARLY = "초기"
+STAGE_MIDDLE = "중기"
+STAGE_LATE = "후기"
+LATE_STAGE_WORDS = ("관리처분", "착공", "준공", "입주")
+MIDDLE_STAGE_WORDS = ("조합설립인가", "건축심의", "사업시행", "사업계획승인", "통합심의", "지구계획승인")
+SMALL_SCALE_TYPE_WORDS = ("가로주택", "모아타운", "자율주택", "소규모")
+STAGE_ORDER = {STAGE_EARLY: 0, "": 1, STAGE_MIDDLE: 2, STAGE_LATE: 3}
+
+
+def classify_stage(zone_types: str, zone_stages: str) -> tuple[str, str]:
+    """구역 단계를 초기·중기·후기로 나누고 매수 주의 문구를 만든다(11월 핸드오프 '유형별 매도 제한' 기준).
+
+    - 후기(관리처분·착공·준공): 초기 재개발 전략과 맞지 않는다.
+    - 가로·모아·자율·소규모 사업은 조합설립인가 뒤 취득하면 조합원이 못 될 수 있다(예외 있음).
+    - 재건축은 조합설립인가 뒤 지위양도가 막힌다.
+    여러 구역에 걸리면 가장 이른 단계를 쓴다(한 곳이라도 초기면 기회가 있다).
+    """
+    if not zone_stages:
+        return "", ""
+    stages = [s.strip() for s in zone_stages.split(ZONE_JOIN_SEP)]
+    types = [t.strip() for t in (zone_types or "").split(ZONE_JOIN_SEP)]
+    classes: list[str] = []
+    warnings: list[str] = []
+    for index, stage in enumerate(stages):
+        zone_type = types[index] if index < len(types) else ""
+        if any(word in stage for word in LATE_STAGE_WORDS):
+            classes.append(STAGE_LATE)
+            warnings.append(f"{zone_type} {stage} — 후기 단계")
+        elif any(word in stage for word in MIDDLE_STAGE_WORDS):
+            classes.append(STAGE_MIDDLE)
+            if any(word in zone_type for word in SMALL_SCALE_TYPE_WORDS):
+                warnings.append(f"{zone_type} {stage} — 조합설립 뒤 취득은 조합원 불가 가능성")
+            elif "재건축" in zone_type:
+                warnings.append(f"{zone_type} {stage} — 조합설립 뒤 지위양도 제한")
+        else:
+            classes.append(STAGE_EARLY)
+    best = min(classes, key=lambda c: STAGE_ORDER[c]) if classes else ""
+    return best, "; ".join(warnings) if best != STAGE_EARLY else ""
+
+
 STATE_PATH = VILLA_DIR / "state.json"
 STATE_COLUMNS = ("신규", "변동", "처음본날")
 
@@ -136,6 +176,12 @@ def tag_file(
     tagged: list[dict[str, Any]] = []
     for row in rows:
         row.update(apply_early_zones(judge_row(judge, row), row.get("동", ""), early_by_dong))
+        if row["구역판정"] in (VERDICT_INSIDE, VERDICT_NEAR):
+            row["단계구분"], row["매수주의"] = classify_stage(row.get("구역유형", ""), row.get("구역단계", ""))
+        elif row["구역판정"] == VERDICT_EARLY_SAME_DONG:
+            row["단계구분"], row["매수주의"] = STAGE_EARLY, ""
+        else:
+            row["단계구분"], row["매수주의"] = "", ""
         counts[row["구역판정"]] = counts.get(row["구역판정"], 0) + 1
         tagged.append(row)
     if track_state:
@@ -143,8 +189,9 @@ def tag_file(
     candidates = [
         r for r in tagged if r.get("1차판정") != "탈락" and r["구역판정"] in CANDIDATE_VERDICTS
     ]
-    candidates.sort(key=lambda r: (r.get("신규") != "Y" and not r.get("변동"), VERDICT_ORDER[r["구역판정"]],
-                                   str(r.get("우선순위")), str(r.get("지역"))))
+    candidates.sort(key=lambda r: (r.get("신규") != "Y" and not r.get("변동"), STAGE_ORDER.get(r.get("단계구분", ""), 1),
+                                   VERDICT_ORDER[r["구역판정"]], str(r.get("우선순위")), str(r.get("지역"))))
+    counts["단계"] = {k or "미상": sum(1 for r in candidates if r.get("단계구분", "") == k) for k in STAGE_ORDER}
     counts["신규후보"] = sum(1 for r in candidates if r.get("신규") == "Y")
     counts["변동후보"] = sum(1 for r in candidates if r.get("변동"))
     stem = input_path.stem

@@ -7,6 +7,7 @@
   const ZONE_ORDER = ["안", "경계", "초기구역 같은 동", "재개발닷컴 확인", "밖"];
   const VERDICT_ORDER = ["통과", "권리확인", "보류"];
   const DAY_MS = 86400000;
+  const PAGE_SIZE = 60; // 한 번에 그리는 개수 — 수천 건을 한꺼번에 그리면 휴대폰이 느려진다
 
   const $ = (sel) => document.querySelector(sel);
   const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
@@ -81,14 +82,19 @@
     }
     if (ui.onlyNew && !item.isNew && !item.change) return false;
     if (ui.hideFirst && (item.floorMark === "1층" || item.floorNo === 1)) return false;
-    if (ui.onlyEarly && !item.early && item.zone !== "안") return false;
+    if (ui.onlyEarly && (item.kind === "villa" ? item.stageClass !== "초기" : !item.early)) return false;
     return true;
   }
+  const STAGE_RANK = { "초기": 0, "": 1, "중기": 2, "후기": 3 };
   function smartRank(item) {
     const fresh = item.isNew || item.change ? 0 : 1;
-    const zone = item.kind === "villa" ? ZONE_ORDER.indexOf(item.zone) : (item.early ? 2 : 4);
+    const stage = STAGE_RANK[item.stageClass || ""] ?? 1;
+    if (item.kind === "villa") {
+      const zone = ZONE_ORDER.indexOf(item.zone), verdict = VERDICT_ORDER.indexOf(item.verdict);
+      return [fresh, stage, zone < 0 ? 9 : zone, verdict < 0 ? 9 : verdict];
+    }
     const verdict = VERDICT_ORDER.indexOf(item.verdict);
-    return [fresh, zone < 0 ? 9 : zone, verdict < 0 ? 9 : verdict];
+    return [fresh, item.early ? 0 : 1, 2, verdict < 0 ? 9 : verdict];
   }
   function sortItems(items) {
     const by = {
@@ -181,11 +187,14 @@
     ) : null;
     return [
       el("div", { class: "card-top" }, item.isNew ? el("span", { class: "badge new", text: "NEW" }) : null,
-        item.change ? el("span", { class: "badge change", text: item.change }) : null, zoneBadge(item), verdictBadge(item)),
+        item.change ? el("span", { class: "badge change", text: item.change }) : null, zoneBadge(item),
+        item.stageClass ? el("span", { class: `badge ${item.stageClass === "초기" ? "good" : item.stageClass === "후기" ? "bad" : "warn"}`, text: `${item.stageClass} 단계` }) : null,
+        verdictBadge(item)),
       el("h3", { text: item.title || item.dong }),
       el("div", { class: "sub", text: item.region }),
       el("div", { class: "price" }, item.priceLabel || manwonLabel(item.priceManwon)),
       facts, zoneLine,
+      item.buyWarning ? el("div", { class: "note warn-note", text: `⚠ ${item.buyWarning}` }) : null,
       item.feature ? el("div", { class: "reason", text: item.feature }) : null,
       item.reason ? el("div", { class: "reason", text: `확인할 것: ${item.reason}` }) : null,
     ];
@@ -261,8 +270,15 @@
     $("#resultLine").textContent = `${shown.length}건 표시 / 전체 ${base.length}건${hiddenCount && !ui.showHidden ? ` · 숨긴 ${hiddenCount}건 제외` : ""}`;
     const list = $("#list");
     list.className = ui.view === "table" ? "cards as-table" : "cards";
-    if (ui.view === "table") list.replaceChildren(renderTable(shown));
-    else list.replaceChildren(...shown.map(renderCard));
+    const signature = JSON.stringify([ui.tab, ui.q, ui.regions, ui.zones, ui.verdicts, ui.priceMin, ui.priceMax, ui.areaMin,
+      ui.ddayMax, ui.onlyNew, ui.hideFirst, ui.onlyEarly, ui.showHidden, ui.sort, ui.view]);
+    if (signature !== refresh.lastSignature) { refresh.limit = PAGE_SIZE; refresh.lastSignature = signature; }
+    const visible = shown.slice(0, refresh.limit);
+    if (ui.view === "table") list.replaceChildren(renderTable(visible));
+    else list.replaceChildren(...visible.map(renderCard));
+    const more = $("#more");
+    more.hidden = shown.length <= visible.length;
+    more.textContent = `더 보기 (${visible.length} / ${shown.length})`;
     $("#empty").hidden = shown.length > 0;
     if (!shown.length) {
       const why = [];
@@ -363,6 +379,7 @@
       $("#filterToggle").setAttribute("aria-expanded", String(!panel.hidden));
     });
     $("#emptyReset").addEventListener("click", () => $("#resetFilters").click());
+    $("#more").addEventListener("click", () => { refresh.limit += PAGE_SIZE; refresh(); });
     $("#resetFilters").addEventListener("click", () => {
       Object.assign(ui, { q: "", regions: [], zones: [], verdicts: [], priceMin: "", priceMax: "", areaMin: "", ddayMax: "",
         onlyNew: false, hideFirst: false, onlyEarly: false, showHidden: false });
