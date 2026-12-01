@@ -145,6 +145,18 @@ def villa_detail(details: dict[str, Any], article_no: str) -> dict[str, Any] | N
     return {site_key: entry.get(key) for key, site_key in DETAIL_FIELDS.items() if entry.get(key) not in (None, "", [])}
 
 
+def appraisal_summary(case_key: str) -> dict[str, Any] | None:
+    """data/auction/appraisal/{사건키}.json(Chatty 가 감정평가서 PDF 를 읽고 쓴 것) → 사이트용 요약."""
+    if not case_key:
+        return None
+    entry = load_json(PROJECT_ROOT / "data" / "auction" / "appraisal" / f"{case_key.replace('#', '_')}.json")
+    if not entry:
+        return None
+    return {"read": entry.get("읽은날", ""), "baseDate": entry.get("감정기준시점", ""), "value": entry.get("감정가", ""),
+            "split": entry.get("토지건물", ""), "building": entry.get("건물상태", ""), "comparables": entry.get("비교사례", ""),
+            "risks": entry.get("주의", []), "goods": entry.get("좋은점", []), "summary": entry.get("한줄평", "")}
+
+
 def read_lines(path: Path) -> list[str]:
     """한 줄에 하나씩 적힌 목록(BOM·빈 줄 무시). 없으면 빈 목록."""
     if not path.exists():
@@ -153,9 +165,9 @@ def read_lines(path: Path) -> list[str]:
 
 
 def load_json(path: Path) -> dict[str, Any]:
-    """JSON 파일을 읽는다. 없거나 깨졌으면 빈 사전."""
+    """JSON 파일을 읽는다. 없거나 깨졌으면 빈 사전. 윈도우에서 만든 파일의 BOM 도 받아 준다(2026-12-01 시험에서 조용히 빈 값)."""
     try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        return json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     except (OSError, json.JSONDecodeError):
         return {}
 
@@ -273,6 +285,7 @@ def main() -> int:
         item = auction_item(row)
         doc = load_json(doc_path(row.get("사건키", ""))) if row.get("사건키") else {}
         item["analysis"] = analyze(doc) if doc else None  # 법원 문서 분석(이름 없는 요약만)
+        item["appraisal"] = appraisal_summary(row.get("사건키", ""))  # 감정평가서 Chatty 분석(사람이 PDF 를 넣은 물건만)
         auction.append(item)
     mode = load_json(PROJECT_ROOT / "config" / "site.json").get("mode", "all")
     if mode == "sample":

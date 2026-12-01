@@ -157,7 +157,7 @@ function listRows() {
  * 사진(로드뷰·재개발닷컴 화면·경매 사진)과 비공개 글(임차인 실명 등 private.json)을 둔다.
  * 공개 사이트·깃에는 올리지 않는 자료라, 비밀 문구가 맞을 때만 쓰고 읽는다. */
 const MEDIA_ROOT_NAME = '재개발 후보 보드 자료';
-const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024;  // 감정평가서 PDF 가 크다(수 MB~20MB)
 const MAX_LIST_BYTES = 12 * 1024 * 1024;
 
 function mediaRoot() {
@@ -202,8 +202,14 @@ function listMedia(itemId) {
   const files = folder.getFiles();
   while (files.hasNext()) {
     const file = files.next();
-    const blob = file.getBlob();
     const size = file.getSize();
+    // PDF 는 내용을 보내지 않고 드라이브 주소만 준다(크고, 브라우저에서 바로 연다). 소유자 계정으로 로그인한 브라우저에서 열린다.
+    if (file.getMimeType() === 'application/pdf') {
+      out.push({ name: file.getName(), mime: 'application/pdf', note: file.getDescription() || '',
+        updated: file.getLastUpdated().toISOString(), url: file.getUrl(), bytes: size });
+      continue;
+    }
+    const blob = file.getBlob();
     if (total + size > MAX_LIST_BYTES) { out.push({ name: file.getName(), skipped: true }); continue; }
     total += size;
     out.push({ name: file.getName(), mime: blob.getContentType(), note: file.getDescription() || '',

@@ -757,13 +757,48 @@
           ["매각물건명세서", a.specState === "열람" ? `열람 — 최선순위 ${a.seniorDate || "미기재"}` : a.specState === "미공개" ? "아직 미공개(매각기일 약 1주 전 공개)" : a.specState],
           ["물건 상태", a.caseState], ["최근 입찰", a.recentBid], ["청구금액", a.claim],
           ["당사자", Object.entries(a.roles || {}).map(([k, v]) => `${k} ${v}`).join(", ")],
-          ["감정평가서", "감정평가사협회가 자동 조회를 막아 필요하면 직접 열람"],
         ])) : section("법원 문서 분석", el("p", { class: "hint", text: a?.checks?.[0] || "아직 법원 문서를 못 받은 물건이야." })));
+      body.splice(1, 0, appraisalSection(item));
     }
     body.push(mediaSection(item));
     body.push(reviewSection(item));
     body.push(section("링크", el("div", { class: "links" }, itemLinks(item))));
     dialog.replaceChildren(el("div", { class: "detail-inner" }, head, el("div", { class: "detail-body" }, body)));
+  }
+
+  /* ---------- 감정평가서(사람이 법원경매에서 내려받아 inbox 에 넣으면 Chatty 가 읽는다) ---------- */
+  // 감정평가사협회 뷰어는 자동 조회·주소 직접 열기를 막는다 → 법원경매 사건검색 화면을 열고 사건번호를 복사해 준다.
+  const COURT_CASE_SEARCH = "https://www.courtauction.go.kr/pgj/index.on?w2xPath=/pgj/ui/pgj100/PGJ159M00.xml";
+  function caseLabel(item) {
+    const [year, number] = String(item.caseNo || "").split("-");
+    return number ? `${item.court} ${year}타경${number}` : `${item.court} ${item.caseNo}`;
+  }
+  function appraisalSection(item) {
+    const ap = item.appraisal;
+    const open = el("a", {
+      href: COURT_CASE_SEARCH, target: "_blank", rel: "noopener", class: "btn small", text: "법원경매에서 열기",
+      onclick: () => {
+        const label = caseLabel(item);
+        const done = () => toast(`'${label}' 복사했어 — 법원·연도·번호 넣고 검색 → 감정평가서 → 내려받기`);
+        if (navigator.clipboard) navigator.clipboard.writeText(label).then(done, () => toast(`'${label}' 검색해`)); else toast(`'${label}' 검색해`);
+      },
+    });
+    if (ap) {
+      return section(`감정평가서 — Chatty 분석${ap.read ? ` (${ap.read})` : ""}`,
+        ap.risks?.length ? el("div", { class: "note warn-note", text: `주의: ${ap.risks.join(" · ")}` }) : null,
+        ap.goods?.length ? el("div", { class: "note good-note", text: `좋은 점: ${ap.goods.join(" · ")}` }) : null,
+        kv([["감정 기준시점", ap.baseDate], ["감정가", ap.value], ["토지·건물", ap.split], ["건물 상태", ap.building],
+          ["비교 사례", ap.comparables], ["한 줄 평", ap.summary]]),
+        el("div", { class: "links" }, open));
+    }
+    return section("감정평가서",
+      el("p", { class: "hint", text: "자동으로는 못 받아(감정평가사협회가 막음). 관심 물건만 이렇게 해 줘:" }),
+      el("ol", { class: "steps" },
+        el("li", { text: "아래 '법원경매에서 열기' → 사건번호가 복사돼" }),
+        el("li", { text: "법원·연도·번호 넣고 검색 → 위쪽 '감정평가서' 버튼" }),
+        el("li", { text: "뷰어에서 PDF 내려받기 → D:\\Project\\wedding\\inbox\\감정평가서 폴더에 넣기(파일 이름은 그대로 둬도 돼)" }),
+        el("li", { text: "다음 날 아침 Chatty 가 읽고 여기에 분석을 붙여" })),
+      el("div", { class: "links" }, open));
   }
 
   /* ---------- 비공개 자료함(로드뷰·재개발닷컴 화면·법원 문서 원문·임차인 실명) ---------- */
@@ -778,10 +813,15 @@
     }
     const draw = (files) => {
       if (!files.length) { box.replaceChildren(el("p", { class: "hint", text: "아직 쌓인 자료가 없어 — 새벽 자동 실행 때 모아서 올려." })); return; }
+      // PDF 는 드라이브 주소로 연다(소유자 계정 로그인 필요 — 유진은 드라이브 폴더 공유 뒤 열림)
       const images = files.filter((f) => /^image\//.test(f.mime || "") && f.data);
       const texts = files.filter((f) => /^text\//.test(f.mime || "") && f.data);
       const priv = files.find((f) => f.name === "private.json" && f.data);
+      const pdfs = files.filter((f) => f.mime === "application/pdf" && safeUrl(f.url));
       const parts = [];
+      if (pdfs.length) parts.push(el("div", { class: "links" }, pdfs.map((f) => el("a", {
+        href: safeUrl(f.url), target: "_blank", rel: "noopener", text: `📄 ${f.name.replace(/\.pdf$/, "")} (${Math.round((f.bytes || 0) / 1024 / 1024 * 10) / 10}MB)`,
+      }))));
       if (images.length) parts.push(el("div", { class: "gallery" }, images.map((f) => {
         const src = `data:${f.mime};base64,${f.data}`;
         return el("figure", {}, el("img", { src, alt: f.name, loading: "lazy", onclick: () => openImage(src, f.name) }),

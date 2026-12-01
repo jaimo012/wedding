@@ -25,3 +25,6 @@ graphify-out/
 # 앱스 스크립트: 비밀 문구·프로젝트 연결 정보는 로컬에만
 gas/**/Secret.gs
 gas/**/.clasp.json
+
+# 사람이 넣는 원본 문서(감정평가서 PDF 등)는 로컬·비공개 자료함에만
+inbox/
