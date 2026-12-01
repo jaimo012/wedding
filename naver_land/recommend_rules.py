@@ -77,7 +77,7 @@ def housing_problem(detail: dict[str, Any]) -> str:
 
 
 def region_tier(region: str, rules: dict[str, Any], station_dists: dict[str, float] | None = None) -> int:
-    """지역 군(2026-12-02 알파): 서울 1군, 서울 중 은평·노원·성북·관악 2군, 그 밖(경기) 3군.
+    """지역 군(2026-12-02 알파): 서울 1군, 서울 중 2군 구(notes 기준 — 은평·노원·성북·관악·중랑) 2군, 그 밖(경기) 3군.
     단 '1군역'(평촌역·연신내역) 반경 안이면 어느 지역이든 1군. station_dists = {역 이름: 매물까지 직선거리m}."""
     tiers = rules.get("지역군") or {}
     radius = tiers.get("1군역반경m", 800)

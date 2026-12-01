@@ -13,7 +13,7 @@ from datetime import date
 from typing import Any
 
 FILL_ME = "(Chatty 작성)"
-TIER_NAMES = {1: "서울(은평·노원·성북·관악 제외) + 평촌역·연신내역 인근", 2: "서울 은평·노원·성북·관악", 3: "경기"}
+TIER_NAMES = {1: "서울(2군 구 제외) + 평촌역·연신내역 인근", 2: "서울 은평·노원·성북·관악·중랑", 3: "경기"}
 ROADVIEW_URL = "https://map.kakao.com/link/roadview/{lat},{lng}"
 
 
