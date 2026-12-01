@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from naver_land.vworld_zones import apply_vworld
 from naver_land.zone_judge import ZONE_INSIDE, ZONE_JOIN as ZONE_JOIN_SEP, ZONE_NO_MAP, ZoneJudge, build_zone_judge
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -229,7 +230,9 @@ def tag_file(
     counts: dict[str, Any] = {}
     tagged: list[dict[str, Any]] = []
     for row in rows:
-        row.update(apply_early_zones(judge_row(judge, row), row.get("동", ""), early_by_dong))
+        fields = apply_early_zones(judge_row(judge, row), row.get("동", ""), early_by_dong)
+        # 브이월드(국토부) 정비예정구역·정비구역: 서울 공식 지도에 없는 아주 초기 구역·경기도를 지도로 '안' 판정
+        row.update(apply_vworld(fields, row))
         if row["구역판정"] in (VERDICT_INSIDE, VERDICT_NEAR):
             row["단계구분"], row["매수주의"] = classify_stage(row.get("구역유형", ""), row.get("구역단계", ""))
         elif row["구역판정"] == VERDICT_EARLY_SAME_DONG:

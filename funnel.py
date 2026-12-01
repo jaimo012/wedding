@@ -56,7 +56,7 @@ def user_dropped_ids(refresh: bool = True) -> set[str]:
 
 
 def official_inside_seoul(row: dict[str, str]) -> bool:
-    """서울시 공식 지도(신속통합기획·모아타운 경계 포함)가 '안'인 서울 매물 — 재개발닷컴 확인 없이 '안'으로 본다."""
+    """공공 지도(서울시 도시계획사업·국토부 정비예정구역/정비구역)가 '안'인 서울 매물 — 재개발닷컴 확인 없이 '안'으로 본다."""
     return row.get("구역판정") == "안" and str(row.get("지역", "")).startswith("서울")
 
 
