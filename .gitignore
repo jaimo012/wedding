@@ -16,5 +16,8 @@ CONTEXT.md
 DEVLOG.md
 notes/
 
+# 로컬 도구 설정
+.claude/
+
 # 그래프·도구 산출물
 graphify-out/
