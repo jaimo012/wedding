@@ -136,7 +136,28 @@ RAW_KEEP = {  # 다시 판정(규칙을 바꾼 뒤)할 때 쓰려고 남기는 �
     "articleFacility": ("buildingUseAprvYmd", "directionTypeName", "heatMethodTypeName"),
     "articleFloor": ("totalFloorCount", "correspondingFloorCount", "undergroundFloorCount"),
     "articleSpace": ("groundShareSpace", "exclusiveSpace", "supplySpace"),
+    # 중개사: 네이버에 공개된 사업자 정보만. 전화는 네이버가 '노출'로 둔 번호만 쓴다(summarize_detail).
+    "articleRealtor": ("realtorName", "representativeName", "address", "representativeTelNo", "cellPhoneNo",
+                       "isRepresentativeTelExposure", "isCellPhoneExposure", "establishRegistrationNo", "dealCount"),
 }
+
+
+def realtor_info(detail: dict[str, Any]) -> dict[str, Any]:
+    """중개사무소 이름·대표·주소·전화. 네이버가 노출하지 않은 번호는 빼고, 등록번호는 그대로."""
+    realtor = detail.get("articleRealtor") or {}
+    phones = []
+    if realtor.get("isRepresentativeTelExposure") is not False and _text(realtor.get("representativeTelNo")):
+        phones.append(_text(realtor.get("representativeTelNo")))
+    if realtor.get("isCellPhoneExposure") and _text(realtor.get("cellPhoneNo")):
+        phones.append(_text(realtor.get("cellPhoneNo")))
+    return {
+        "중개사": _text(realtor.get("realtorName")),
+        "중개사대표": _text(realtor.get("representativeName")),
+        "중개사주소": _text(realtor.get("address")),
+        "중개사전화": " / ".join(dict.fromkeys(phones)),
+        "중개사등록번호": _text(realtor.get("establishRegistrationNo")),
+        "중개사매매매물수": _int(realtor.get("dealCount")),
+    }
 
 
 def slim_raw(detail: dict[str, Any]) -> dict[str, Any]:
@@ -219,4 +240,5 @@ def summarize_detail(detail: dict[str, Any], dong_name: str = "", floor_no: int 
         "대지지분㎡": _float(space.get("groundShareSpace")) or None,
         "설명": mask_phone(_text(article.get("detailDescription")))[:400],
         "한줄특징": mask_phone(_text(article.get("articleFeatureDescription")))[:120],
+        **realtor_info(detail),
     }

@@ -136,17 +136,33 @@ class JaegebalLookup:
         info: dict[str, str] = {"이름": "", "유형": "", "단계": ""}
         try:
             self.page.goto(f"{HOME}develops/{zone_id}", wait_until="domcontentloaded", timeout=45_000)
-            self.page.wait_for_timeout(2_500)
+            # 구역 패널은 늦게 뜰 때가 있다(신림10구역: 2.5초로는 부족) → 단계 글자가 보일 때까지 최대 10초 기다린다
+            stage = ""
+            for _ in range(20):
+                self.page.wait_for_timeout(500)
+                # 왼쪽 패널 머리: '신통기획 신림10 / 추진위승인 (2026.07.23) / 소유자 …' 또는 '… / 조합설립인가 / 35개월째 진행중'
+                found = self.page.evaluate("""() => {
+                  const words = /(연번부여|대상지선정|대상지 선정|후보지|추진준비|추진위|구역지정|정비구역지정|정비계획|조합설립|사업시행|관리처분|착공|준공|입주|이주|철거|건축심의|통합심의)/;
+                  let n = document.elementFromPoint(150, 300);
+                  for (let i = 0; i < 8 && n && n.parentElement; i++) n = n.parentElement;
+                  const lines = ((n && n.innerText) || '').split('\\n').map(s => s.trim()).filter(Boolean).slice(0, 14);
+                  const at = lines.findIndex(s => s.length < 40 && words.test(s) && !/^매물|^경매/.test(s));
+                  if (at >= 0) return { stage: lines[at].replace(/\\s*\\(.*?\\)\\s*$/, '').trim(), head: at > 0 ? lines[at - 1] : '' };
+                  // 두 번째 모양(모아타운 등): 왼쪽 칸 어딘가의 '조합설립인가 / 35개월째 진행중'
+                  const box = [...document.querySelectorAll('div')].find(d => {
+                    const r = d.getBoundingClientRect(); const t = d.innerText || '';
+                    return r.left < 360 && r.width < 380 && t.length < 200 && words.test(t) && /진행중|개월|일째|년째/.test(t);
+                  });
+                  return box ? { stage: box.innerText.split('\\n')[0].trim(), head: '' } : null;
+                }""")
+                if found and found.get("stage"):
+                    stage = found["stage"]
+                    info["세부유형"] = (found.get("head") or "").split(" ")[0] if found.get("head") else ""
+                    break
             info.update(parse_zone_title(self.page.title()))
-            stage = self.page.evaluate("""() => {
-              const words = /(연번부여|대상지선정|후보지|추진준비|추진위|구역지정|정비계획|조합설립|사업시행|관리처분|착공|준공|입주|이주|철거|건축심의|통합심의|고시)/;
-              const box = [...document.querySelectorAll('div')].find(d => {
-                const r = d.getBoundingClientRect(); const t = d.innerText || '';
-                return r.left < 360 && r.width < 380 && t.length < 200 && words.test(t) && /진행중|개월|일째|년째/.test(t);
-              });
-              return box ? box.innerText.split('\\n')[0].trim() : '';
-            }""")
-            info["단계"] = stage or ""
+            info["단계"] = stage
+            if info.get("세부유형") and info["세부유형"] not in info.get("유형", ""):
+                info["유형"] = f"{info['유형']} · {info['세부유형']}".strip(" ·")
         except Exception as error:  # noqa: BLE001
             log.warning("재개발닷컴 구역 %s 읽기 실패: %s", zone_id, error)
         info["확인일"] = date.today().isoformat()

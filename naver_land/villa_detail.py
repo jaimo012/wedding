@@ -70,6 +70,8 @@ def needs_fetch(row: dict[str, str], cached: dict[str, Any] | None, today: date,
     """상세를 (다시) 받아야 하는지. 없음 / 가격 바뀜 / 오래됨."""
     if not cached or "원본" not in cached:  # 원본이 없으면 규칙을 바꿔도 다시 판정할 수 없어서 다시 받는다
         return True
+    if "articleRealtor" not in cached["원본"]:  # 중개사 정보 추가(2026-12-01 알파 요청) 전에 받은 것
+        return True
     if str(cached.get("가격")) != str(row.get("가격(만원)")):
         return True
     return age_days(cached, today) >= refresh_days
@@ -120,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="이번에 받을 최대 건수")
     parser.add_argument("--headed", action="store_true")
     parser.add_argument("--rescore", action="store_true", help="네이버를 부르지 않고 저장된 원본으로 판정만 다시")
+    parser.add_argument("--only", type=Path, default=None, help="이 파일에 적힌 매물번호만(한 줄에 하나, 샘플 개발용)")
     args = parser.parse_args(argv)
     log_path = setup_logging()
     if args.rescore:
@@ -133,6 +136,9 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_NO_INPUT
     with CANDIDATES.open(encoding="utf-8-sig", newline="") as file:
         rows = list(csv.DictReader(file))
+    if args.only:
+        wanted = set(args.only.read_text(encoding="utf-8").split())
+        rows = [r for r in rows if str(r.get("매물번호")) in wanted]
     details = load_details()
     today = date.today()
     targets = pick_targets(rows, details, today, args.limit)
@@ -168,9 +174,10 @@ def main(argv: list[str] | None = None) -> int:
             if index < len(targets):
                 time.sleep(REST_SEC if index % REST_EVERY == 0 else random.uniform(2.5, 4.0))
     # 후보에서 빠진 지 오래된 상세는 지운다(파일이 끝없이 커지지 않게)
-    live = {str(r.get("매물번호")) for r in rows}
-    for no in [n for n, v in details.items() if n not in live and age_days(v, today) > 30]:
-        del details[no]
+    if not args.only:  # 샘플로 돌릴 땐 다른 매물 상세를 지우지 않는다
+        live = {str(r.get("매물번호")) for r in rows}
+        for no in [n for n, v in details.items() if n not in live and age_days(v, today) > 30]:
+            del details[no]
     save_details(details)
     log.info("[요약] 받음 %d / 실패 %d / 판정 %s / 전체 상세 %d건 (로그 %s)", fetched, failed, counts, len(details), log_path)
     return EXIT_RATE_LIMITED if rate_limited else EXIT_OK

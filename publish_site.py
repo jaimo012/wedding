@@ -21,12 +21,15 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from naver_land.zone_tag import classify_stage
+
 PROJECT_ROOT = Path(__file__).resolve().parent
 WEB_DIR = PROJECT_ROOT / "web"
 SITE_DIR = PROJECT_ROOT / "site"
 VILLA_CANDIDATES = PROJECT_ROOT / "data" / "villa" / "candidates_latest.csv"
 VILLA_STATE = PROJECT_ROOT / "data" / "villa" / "state.json"
 VILLA_DETAILS = PROJECT_ROOT / "data" / "villa" / "details.json"
+VILLA_JAEGEBAL = PROJECT_ROOT / "data" / "villa" / "jaegebal_zone.json"
 GONE_KEEP_DAYS = 30
 AUCTION_DIR = PROJECT_ROOT / "data" / "auction"
 WEB_FILES = ("index.html", "style.css", "app.js")
@@ -108,8 +111,28 @@ DETAIL_FIELDS = {  # details.json(한글 칸) → 사이트 칸
     "구조": "structure", "주용도": "purpose", "세대수": "households", "지상층수": "floors", "엘리베이터": "elevators",
     "주차대수": "parkingCount", "주차가능": "parking", "방": "rooms", "욕실": "baths", "역도보분": "subwayMin",
     "입주": "moveIn", "입주협의": "moveInTalk", "대지지분㎡": "landShareSqm", "설명": "description", "한줄특징": "headline",
-    "받은날": "fetched",
+    "받은날": "fetched", "중개사": "realtor", "중개사대표": "realtorCeo", "중개사주소": "realtorAddress",
+    "중개사전화": "realtorPhone", "중개사등록번호": "realtorRegNo",
 }
+
+
+def apply_jaegebal(item: dict[str, Any], result: dict[str, Any] | None) -> None:
+    """재개발닷컴 지번 확인 결과가 있으면 그걸 최종 구역 판정으로 쓴다(알파 원칙). 공식 지도 판정은 참고로 남긴다."""
+    if not result or result.get("판정") not in ("안", "밖"):
+        item["zoneSource"] = "공식 지도(재개발닷컴 미확인)"
+        return
+    item["mapZone"] = item.get("zone", "")
+    item["zoneSource"] = f"재개발닷컴 지번 확인({result.get('확인일', '')})"
+    zone_id, address_id = result.get("구역번호"), result.get("주소번호")
+    if address_id:
+        item["jaegebalLink"] = (f"https://jaegebal.com/develops/{zone_id}/addresses/{address_id}" if zone_id
+                                else f"https://jaegebal.com/addresses/{address_id}")
+    if result["판정"] == "안":
+        item.update({"zone": "안", "zoneName": result.get("구역명") or result.get("구역이름", ""),
+                     "zoneType": result.get("유형", ""), "zoneStage": result.get("단계", "")})
+        item["stageClass"], item["buyWarning"] = classify_stage(item["zoneType"], item["zoneStage"])
+    else:
+        item.update({"zone": "밖", "zoneName": "", "zoneType": "", "zoneStage": "", "stageClass": "", "buyWarning": ""})
 
 
 def villa_detail(details: dict[str, Any], article_no: str) -> dict[str, Any] | None:
@@ -206,7 +229,9 @@ def auction_item(row: dict[str, str]) -> dict[str, Any]:
         "early": row.get("같은동 초기구역", ""),
         "jibun": row.get("지번", ""),
         "jaegebalLink": safe_link(row.get("재개발닷컴링크", "")),
-        "zone": row.get("구역판정", ""),
+        # 경매는 재개발닷컴에서 지번으로 직접 본 결과라 '초기구역 같은 동'은 곧 '밖'이다(같은 동 초기구역은 early 칸에 따로 있다)
+        "zone": "밖" if row.get("구역판정") == "초기구역 같은 동" else row.get("구역판정", ""),
+        "zoneSource": "재개발닷컴 지번 확인" if row.get("구역판정") in ("안", "밖", "초기구역 같은 동") else "",
         "zoneName": row.get("구역명", ""),
         "zoneType": row.get("구역유형", ""),
         "zoneStage": row.get("구역단계", ""),
@@ -223,10 +248,12 @@ def main() -> int:
         print(f"[실패] web/ 화면 파일 없음: {missing}")
         return 1
     details = load_json(VILLA_DETAILS)
+    jaegebal = load_json(VILLA_JAEGEBAL)
     villa = []
     for row in read_csv(VILLA_CANDIDATES):
         item = villa_item(row)
         item["detail"] = villa_detail(details, row.get("매물번호", ""))
+        apply_jaegebal(item, jaegebal.get(str(row.get("매물번호", ""))))
         villa.append(item)
     auction = [auction_item(r) for r in read_csv(latest_auction_candidates())]
     live_ids = {item["id"] for item in villa}

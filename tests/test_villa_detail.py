@@ -83,6 +83,21 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(summarize_detail(detail, "신길동", 3)["상세판정"], STATUS_DROP)
 
 
+class RealtorTest(unittest.TestCase):
+    def test_only_exposed_phones(self):
+        detail = {"articleDetail": {}, "articleRealtor": {
+            "realtorName": "OO공인중개사사무소", "representativeName": "홍길동", "address": "서울시 관악구 봉천동",
+            "representativeTelNo": "02-000-0000", "cellPhoneNo": "010-0000-0000",
+            "isRepresentativeTelExposure": True, "isCellPhoneExposure": False, "establishRegistrationNo": "11620-2020-00001"}}
+        summary = summarize_detail(detail, "봉천동", 2)
+        self.assertEqual(summary["중개사"], "OO공인중개사사무소")
+        self.assertEqual(summary["중개사전화"], "02-000-0000")  # 노출 안 한 휴대폰은 뺀다
+
+    def test_old_raw_without_realtor_is_refetched(self):
+        row = {"매물번호": "1", "가격(만원)": "40000"}
+        self.assertTrue(needs_fetch(row, {"가격": "40000", "받은날": "2026-12-05", "원본": {"articleDetail": {}}}, date(2026, 12, 10)))
+
+
 class FalsePositiveTest(unittest.TestCase):
     """2026-12-01 첫 50건에서 나온 오탐."""
 
@@ -141,10 +156,10 @@ class TargetTest(unittest.TestCase):
         today = date(2026, 12, 10)
         row = {"매물번호": "1", "가격(만원)": "40000"}
         self.assertTrue(needs_fetch(row, None, today))
-        self.assertFalse(needs_fetch(row, {"가격": "40000", "받은날": "2026-12-05", "원본": {}}, today))
+        self.assertFalse(needs_fetch(row, {"가격": "40000", "받은날": "2026-12-05", "원본": {"articleRealtor": {}}}, today))
         self.assertTrue(needs_fetch(row, {"가격": "40000", "받은날": "2026-12-05"}, today))  # 원본 없음
-        self.assertTrue(needs_fetch(row, {"가격": "39000", "받은날": "2026-12-09", "원본": {}}, today))  # 가격 바뀜
-        self.assertTrue(needs_fetch(row, {"가격": "40000", "받은날": "2026-11-20", "원본": {}}, today))  # 14일 지남
+        self.assertTrue(needs_fetch(row, {"가격": "39000", "받은날": "2026-12-09", "원본": {"articleRealtor": {}}}, today))  # 가격 바뀜
+        self.assertTrue(needs_fetch(row, {"가격": "40000", "받은날": "2026-11-20", "원본": {"articleRealtor": {}}}, today))  # 14일 지남
 
     def test_pick_order_new_first_then_early_inside(self):
         rows = [

@@ -459,10 +459,14 @@
     const cls = { "통과": "good", "확인": "warn", "탈락": "bad" }[status] ?? "";
     return el("span", { class: `badge ${cls}`, title: "상세 분석 판정", text: status === "분석 전" ? "분석 전" : `상세 ${status}` });
   }
+  const confirmedByJaegebal = (item) => String(item.zoneSource || "").startsWith("재개발닷컴");
   function zoneBadge(item) {
     if (item.kind === "auction" && !item.zone) return item.early ? el("span", { class: "badge warn", text: "초기 구역 같은 동" }) : null;
     const cls = { "안": "good", "경계": "warn", "초기구역 같은 동": "warn", "재개발닷컴 확인": "", "밖": "bad" }[item.zone] ?? "";
-    return item.zone ? el("span", { class: `badge ${cls}`, text: `구역 ${item.zone}` }) : null;
+    if (!item.zone) return null;
+    // 재개발닷컴 지번 확인을 거친 판정은 ✓ 를 붙인다. 공식 지도만 본 판정은 '미확인'.
+    const label = confirmedByJaegebal(item) ? `구역 ${item.zone} ✓` : `구역 ${item.zone} · 미확인`;
+    return el("span", { class: `badge ${cls}`, title: item.zoneSource || "", text: label });
   }
   function verdictBadge(item) {
     const cls = { "통과": "good", "권리확인": "warn", "보류": "" }[item.verdict] ?? "";
@@ -521,6 +525,7 @@
       d.moveIn ? el("div", {}, el("span", { text: "입주 " }), d.moveIn) : null,
       d.rooms ? el("div", {}, el("span", { text: "방 " }), `${d.rooms}${d.baths ? `·욕실 ${d.baths}` : ""}`) : null,
       d.landShareSqm ? el("div", {}, el("span", { text: "대지지분 " }), `${d.landShareSqm}㎡`) : null,
+      d.realtor ? el("div", {}, el("span", { text: "중개 " }), d.realtor) : null,
     ) : null;
     return [
       el("div", { class: "card-top" }, topBadges(item)),
@@ -684,6 +689,12 @@
           ["입주", [d.moveIn, d.moveInTalk].filter(Boolean).join(" · ")], ["대지지분", d.landShareSqm ? `${d.landShareSqm}㎡ (${(d.landShareSqm / 3.3058).toFixed(1)}평)` : ""],
           ["한줄 특징", d.headline], ["중개사 설명", d.description ? el("div", { class: "desc", text: d.description }) : ""],
         ])) : section("상세 분석", el("p", { class: "hint", text: "아직 상세를 못 받은 매물이야 — 매일 새벽 순서대로 분석해." })));
+      if (d?.realtor) body.push(section("중개사", kv([
+        ["사무소", d.realtor], ["대표", d.realtorCeo],
+        ["전화", d.realtorPhone ? d.realtorPhone.split(" / ").flatMap((phone, i) => [i ? " / " : null,
+          el("a", { href: `tel:${phone.replace(/[^0-9+]/g, "")}`, text: phone })]) : ""],
+        ["주소", d.realtorAddress], ["등록번호", d.realtorRegNo],
+      ])));
       body.push(section("가격", kv([
         ["지금", priceText(item)],
         ["처음 본 가격", item.firstPrice ? `${manwonLabel(item.firstPrice)}${item.firstSeen ? ` (${item.firstSeen})` : ""}` : ""],
@@ -696,9 +707,13 @@
         ["태그", (item.tags || []).join(", ")], ["특징", item.feature],
       ])));
       body.push(section("정비구역", kv([
-        ["구역 판정", item.zone], ["구역", item.zoneName ? zoneButtons(item.zoneName) : ""], ["구역 유형", item.zoneType],
-        ["구역 단계", item.zoneStage], ["단계 구분", item.stageClass], ["같은 동 초기 구역", item.early ? zoneButtons(item.early) : ""],
-      ]), el("p", { class: "hint", text: "1차 자동 판정이야. 최종 구역 판정은 재개발닷컴 지번 검색·구청 고시로 확인해." })));
+        ["구역 판정", item.zone ? `${item.zone} — ${item.zoneSource || ""}` : ""], ["구역", item.zoneName ? zoneButtons(item.zoneName) : ""],
+        ["구역 유형", item.zoneType], ["구역 단계", item.zoneStage], ["단계 구분", item.stageClass],
+        ["공식 지도", item.mapZone && item.mapZone !== item.zone ? `${item.mapZone} (참고)` : ""],
+        ["같은 동 초기 구역", item.early ? zoneButtons(item.early) : ""],
+      ]), el("p", { class: "hint", text: confirmedByJaegebal(item)
+        ? "재개발닷컴 지번 검색으로 확인한 결과야. 최종은 구청 고시로 한 번 더."
+        : "공식 지도 1차 판정이야(재개발닷컴 미확인). 지번이 가려진 매물은 중개사에게 지번을 물어 재개발닷컴에서 확인해." })));
       body.push(section("1차 판정", kv([["판정", item.verdict], ["확인할 것", item.reason]])));
       const stale = staleNote(item);
       if (stale) body.push(el("p", { class: "hint", text: stale }));
