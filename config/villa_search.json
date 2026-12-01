@@ -1,0 +1,40 @@
+{
+  "_설명": "재개발 빌라 매물 수집 대상과 조건. area 는 '시도 시군구' 이름(네이버 지역 이름과 같게), dongs 를 주면 그 동만 수집한다. 가격은 만원 단위. 우선순위(priority): 1 = 통근 A군, 2 = 알파 지정 추가 지역. 2026-12-01 알파 지침 반영.",
+  "areas": [
+    {"area": "서울시 송파구", "priority": 1},
+    {"area": "서울시 강동구", "priority": 1},
+    {"area": "서울시 광진구", "priority": 1},
+    {"area": "서울시 강남구", "priority": 1},
+    {"area": "서울시 서초구", "priority": 1},
+    {"area": "서울시 성동구", "priority": 1},
+    {"area": "서울시 중구", "priority": 1},
+    {"area": "서울시 동대문구", "priority": 1},
+    {"area": "서울시 중랑구", "priority": 1},
+    {"area": "서울시 용산구", "priority": 1},
+    {"area": "서울시 종로구", "priority": 1},
+    {"area": "서울시 동작구", "priority": 1},
+    {"area": "서울시 관악구", "priority": 1},
+    {"area": "서울시 성북구", "priority": 1},
+    {"area": "서울시 서대문구", "priority": 2},
+    {"area": "서울시 마포구", "priority": 2},
+    {"area": "서울시 영등포구", "dongs": ["신길동"], "priority": 2},
+    {"area": "서울시 은평구", "priority": 2},
+    {"area": "서울시 노원구", "priority": 2},
+    {"area": "경기도 성남시 수정구", "priority": 1},
+    {"area": "경기도 성남시 중원구", "priority": 1},
+    {"area": "경기도 성남시 분당구", "priority": 1},
+    {"area": "경기도 하남시", "priority": 1},
+    {"area": "경기도 구리시", "priority": 1},
+    {"area": "경기도 남양주시", "dongs": ["다산동", "별내동"], "priority": 1},
+    {"area": "경기도 안양시 동안구", "priority": 2},
+    {"area": "경기도 과천시", "priority": 2}
+  ],
+  "filter": {
+    "realEstateTypes": "VL:DSD:YR",
+    "priceMaxManwon": 65000,
+    "exclusiveAreaMin": 50,
+    "serverSupplyAreaMin": 50,
+    "serverSupplyAreaMax": 200
+  },
+  "maxPagesPerDong": 150
+}

@@ -1,0 +1,17 @@
+{
+  "_설명": "신혼집 네이버부동산 검색 조건. 가격은 만원 단위(10억 = 100000), null 이면 제한 없음. tradeType: A1 매매 / B1 전세 / B2 월세 (여러 개는 'A1:B1'). realEstateType: APT 아파트, JGC 재건축, OPST 오피스텔, VL 빌라. 지역 코드는 '--find 지역이름' 으로 찾는다.",
+  "regions": [
+    {"name": "성동구", "cortarNo": "1120000000"}
+  ],
+  "filter": {
+    "tradeType": "A1",
+    "realEstateType": "APT:JGC",
+    "priceMinManwon": null,
+    "priceMaxManwon": null,
+    "exclusiveAreaMin": null,
+    "exclusiveAreaMax": null,
+    "householdMin": null
+  },
+  "maxComplexesPerRegion": null,
+  "maxPagesPerComplex": 10
+}

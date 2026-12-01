@@ -1,0 +1,140 @@
+"""매일 새벽 실행 — 매매(네이버)·경매(오늘의경매) 수집 → 판정 → 신규·변동 요약을 만든다.
+
+실행: .venv\\Scripts\\python.exe daily.py            (전체)
+      .venv\\Scripts\\python.exe daily.py --skip-villa (경매만, 시험용)
+결과: reports/daily/YYYY-MM-DD.json — 아침 브리핑 재료(신규·변동 후보, 단계별 성공 여부)
+      각 단계 원본 CSV 는 data/villa, data/auction 에 남는다.
+
+한 단계가 실패해도 나머지는 돈다. 실패는 요약 파일의 steps 에 그대로 남겨 브리핑에서 보이게 한다
+(조용히 0건이 되지 않게 — PITFALLS '센서 없는 FAIL-SOFT 는 장애 은폐').
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import subprocess
+import sys
+import time
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+PYTHON = PROJECT_ROOT / ".venv" / "Scripts" / "python.exe"
+REPORT_DIR = PROJECT_ROOT / "reports" / "daily"
+EARLY_ZONES_PATH = PROJECT_ROOT / "data" / "jaegebal" / "early_zones.csv"
+EARLY_ZONES_MAX_AGE_DAYS = 7
+STEP_TIMEOUT_SEC = 3 * 60 * 60
+
+
+def run_step(name: str, args: list[str]) -> dict[str, Any]:
+    """하위 명령 1개를 돌리고 결과(종료 코드·걸린 시간·마지막 출력)를 돌려준다. 예외를 밖으로 던지지 않는다."""
+    started = time.time()
+    try:
+        completed = subprocess.run(
+            [str(PYTHON), *args], cwd=PROJECT_ROOT, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=STEP_TIMEOUT_SEC,
+            env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"},
+        )
+        tail = (completed.stdout + completed.stderr).strip().splitlines()[-6:]
+        return {"단계": name, "종료코드": completed.returncode, "분": round((time.time() - started) / 60, 1), "끝출력": tail}
+    except Exception as error:  # noqa: BLE001 — 한 단계 실패가 전체를 멈추지 않게
+        return {"단계": name, "종료코드": -1, "분": round((time.time() - started) / 60, 1), "끝출력": [repr(error)]}
+
+
+def run_git(args: list[str]) -> tuple[int, str]:
+    """git 명령 1개. (종료코드, 마지막 출력). 예외를 밖으로 던지지 않는다."""
+    try:
+        completed = subprocess.run(["git", *args], cwd=PROJECT_ROOT, capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace", timeout=300)
+        return completed.returncode, (completed.stdout + completed.stderr).strip()[-300:]
+    except Exception as error:  # noqa: BLE001
+        return -1, repr(error)
+
+
+def publish_site(today: date) -> dict[str, Any]:
+    """공개 페이지를 만들고 site/ 만 커밋·푸시한다(깃허브 액션이 배포). 다른 파일은 건드리지 않는다."""
+    step = run_step("공개 페이지 생성", ["publish_site.py"])
+    if step["종료코드"] != 0:
+        return step
+    code, out = run_git(["add", "--", "site"])
+    if code != 0:
+        return {**step, "단계": "공개 페이지 배포", "종료코드": code, "끝출력": [out]}
+    staged_code, _ = run_git(["diff", "--cached", "--quiet", "--", "site"])
+    if staged_code == 0:
+        return {**step, "단계": "공개 페이지 배포", "끝출력": ["바뀐 내용 없음 — 푸시 생략"]}
+    code, out = run_git(["commit", "-m", f"사이트 갱신 {today.isoformat()}", "--", "site"])
+    if code != 0:
+        return {**step, "단계": "공개 페이지 배포", "종료코드": code, "끝출력": [out]}
+    code, out = run_git(["push", "origin", "main"])
+    return {**step, "단계": "공개 페이지 배포", "종료코드": code, "끝출력": [out]}
+
+
+def read_csv(path: Path) -> list[dict[str, str]]:
+    """CSV 를 읽는다. 없으면 빈 목록."""
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8-sig", newline="") as file:
+        return list(csv.DictReader(file))
+
+
+def early_zones_stale() -> bool:
+    """초기 구역 사전이 없거나 7일 넘었으면 True."""
+    if not EARLY_ZONES_PATH.exists():
+        return True
+    age_days = (time.time() - EARLY_ZONES_PATH.stat().st_mtime) / 86400
+    return age_days > EARLY_ZONES_MAX_AGE_DAYS
+
+
+def main() -> int:
+    """전체 흐름을 돌리고 요약 JSON 을 쓴다. 항상 0 을 돌려준다(실패는 요약에 기록)."""
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+    parser = argparse.ArgumentParser(description="매일 새벽 수집·판정")
+    parser.add_argument("--skip-villa", action="store_true")
+    parser.add_argument("--skip-auction", action="store_true")
+    parser.add_argument("--skip-publish", action="store_true", help="공개 페이지 생성·푸시를 건너뛴다")
+    args = parser.parse_args()
+    today = date.today()
+    steps: list[dict[str, Any]] = []
+
+    if early_zones_stale():
+        steps.append(run_step("재개발닷컴 초기구역 사전", ["-m", "naver_land.jaegebal_catalog"]))
+    villa_candidates: list[dict[str, str]] = []
+    if not args.skip_villa:
+        steps.append(run_step("네이버 빌라 수집", ["-m", "naver_land.villa"]))
+        steps.append(run_step("빌라 구역 판정", ["-m", "naver_land.zone_tag", "--track-state"]))
+        villa_candidates = read_csv(PROJECT_ROOT / "data" / "villa" / "candidates_latest.csv")
+    auction_candidates: list[dict[str, str]] = []
+    if not args.skip_auction:
+        steps.append(run_step("오늘의경매 수집", ["-m", "auction.today77"]))
+        auction_candidates = read_csv(PROJECT_ROOT / "data" / "auction" / f"candidates_{today:%Y%m%d}.csv")
+    if not args.skip_publish:
+        steps.append(publish_site(today))
+
+    summary = {
+        "날짜": today.isoformat(),
+        "만든시각": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "단계": steps,
+        "매매": {
+            "후보수": len(villa_candidates),
+            "신규": [r for r in villa_candidates if r.get("신규") == "Y"],
+            "가격변동": [r for r in villa_candidates if r.get("변동")],
+        },
+        "경매": {
+            "후보수": len(auction_candidates),
+            "신규": [r for r in auction_candidates if r.get("신규") == "Y"],
+            "변동": [r for r in auction_candidates if r.get("변동")],
+        },
+    }
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = REPORT_DIR / f"{today.isoformat()}.json"
+    out_path.write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+    failed = [s["단계"] for s in steps if s["종료코드"] not in (0,)]
+    print(f"[요약] {out_path} — 매매 신규 {len(summary['매매']['신규'])} / 변동 {len(summary['매매']['가격변동'])}, "
+          f"경매 신규 {len(summary['경매']['신규'])} / 변동 {len(summary['경매']['변동'])}, 실패 단계 {failed or '없음'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
