@@ -463,7 +463,8 @@
     return el("span", { class: `badge ${cls}`, title: item.kind === "auction" ? "법원 문서 분석 판정" : "네이버 상세 분석 판정",
       text: status === "분석 전" ? "분석 전" : `${what} ${status}` });
   }
-  const confirmedByJaegebal = (item) => String(item.zoneSource || "").startsWith("재개발닷컴");
+  // 확정 판정: 재개발닷컴 지번 확인, 또는 서울시 공식 지도 '안'(신통·모아타운 경계 포함)
+  const confirmedByJaegebal = (item) => /^(재개발닷컴|서울시 공식 지도)/.test(String(item.zoneSource || ""));
   function zoneBadge(item) {
     if (item.kind === "auction" && !item.zone) return item.early ? el("span", { class: "badge warn", text: "초기 구역 같은 동" }) : null;
     const cls = { "안": "good", "경계": "warn", "초기구역 같은 동": "warn", "재개발닷컴 확인": "", "밖": "bad" }[item.zone] ?? "";
@@ -726,7 +727,8 @@
         ["공식 지도", item.mapZone && item.mapZone !== item.zone ? `${item.mapZone} (참고)` : ""],
         ["같은 동 초기 구역", item.early ? zoneButtons(item.early) : ""],
       ]), el("p", { class: "hint", text: confirmedByJaegebal(item)
-        ? "재개발닷컴 지번 검색으로 확인한 결과야. 최종은 구청 고시로 한 번 더."
+        ? (String(item.zoneSource).startsWith("재개발닷컴") ? "재개발닷컴 지번 검색으로 확인한 결과야. 최종은 구청 고시로 한 번 더."
+          : "서울시 공식 구역 지도(신속통합기획·모아타운 경계 포함) 기준이야. 상세의 재개발닷컴 버튼으로 직접 확인할 수 있어.")
         : "공식 지도 1차 판정이야(재개발닷컴 미확인). 지번이 가려진 매물은 중개사에게 지번을 물어 재개발닷컴에서 확인해." })));
       body.push(section("1차 판정", kv([["판정", item.verdict], ["확인할 것", item.reason]])));
       const stale = staleNote(item);

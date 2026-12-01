@@ -55,6 +55,11 @@ def user_dropped_ids(refresh: bool = True) -> set[str]:
     return {str(r.get("id")) for r in cache.get("rows", []) if r.get("decision") == "탈락"}
 
 
+def official_inside_seoul(row: dict[str, str]) -> bool:
+    """서울시 공식 지도(신속통합기획·모아타운 경계 포함)가 '안'인 서울 매물 — 재개발닷컴 확인 없이 '안'으로 본다."""
+    return row.get("구역판정") == "안" and str(row.get("지역", "")).startswith("서울")
+
+
 def villa_zone(no: str, row: dict[str, str], jaegebal: dict[str, Any]) -> str:
     """매매 최종 구역 판정: 재개발닷컴 확인 결과가 있으면 그것, 없으면 공식 지도."""
     result = jaegebal.get(str(no)) or {}

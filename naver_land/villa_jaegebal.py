@@ -50,6 +50,9 @@ def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], done: dict
             continue
         if (details.get(no) or {}).get("상세판정") not in ("통과", "확인"):
             continue  # 상세에서 떨어진 매물은 재개발닷컴을 안 본다
+        if row.get("구역판정") == "안" and str(row.get("지역", "")).startswith("서울"):
+            # 서울시 공식 지도(신통·모아타운 경계 포함)가 '안'이면 재개발닷컴을 안 묻는다 — 샘플 29건 100% 일치(2026-12-01)
+            continue
         previous = done.get(no)
         if previous and previous.get("지번") == jibun:
             try:

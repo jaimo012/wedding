@@ -121,7 +121,11 @@ DETAIL_FIELDS = {  # details.json(한글 칸) → 사이트 칸
 def apply_jaegebal(item: dict[str, Any], result: dict[str, Any] | None) -> None:
     """재개발닷컴 지번 확인 결과가 있으면 그걸 최종 구역 판정으로 쓴다(알파 원칙). 공식 지도 판정은 참고로 남긴다."""
     if not result or result.get("판정") not in ("안", "밖"):
-        item["zoneSource"] = "공식 지도(재개발닷컴 미확인)"
+        if item.get("zone") == "안" and str(item.get("region", "")).startswith("서울"):
+            # 서울시 공식 지도에 신속통합기획·모아타운 경계까지 있다 — 샘플에서 재개발닷컴과 29/29 일치
+            item["zoneSource"] = "서울시 공식 지도(신통·모아타운 포함)"
+        else:
+            item["zoneSource"] = "공식 지도(재개발닷컴 미확인)"
         return
     item["mapZone"] = item.get("zone", "")
     item["zoneSource"] = f"재개발닷컴 지번 확인({result.get('확인일', '')})"

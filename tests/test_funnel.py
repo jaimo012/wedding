@@ -20,6 +20,13 @@ class FunnelTest(unittest.TestCase):
         picked = pick_targets(self.rows, self.details, {}, date(2026, 12, 2), 10)
         self.assertEqual([no for no, _ in picked], ["1", "3"])
 
+    def test_seoul_official_inside_skips_jaegebal(self):
+        rows = [{"매물번호": "1", "구역판정": "안", "지역": "서울시 관악구"}, {"매물번호": "3", "구역판정": "초기구역 같은 동", "지역": "서울시 관악구"},
+                {"매물번호": "5", "구역판정": "안", "지역": "경기도 성남시 수정구"}]
+        details = {**self.details, "5": {"상세판정": "통과", "지번": "태평동 1"}}
+        picked = pick_targets(rows, details, {}, date(2026, 12, 2), 10)
+        self.assertEqual([no for no, _ in picked], ["5", "3"])  # 서울 공식 '안'은 빼고, 경기 '안'·초기구역 같은 동만
+
     def test_final_zone_prefers_jaegebal(self):
         self.assertEqual(villa_zone("3", self.rows[2], {"3": {"판정": "밖"}}), "밖")
         self.assertEqual(villa_zone("1", self.rows[0], {}), "안")  # 재개발닷컴 미확인이면 공식 지도
