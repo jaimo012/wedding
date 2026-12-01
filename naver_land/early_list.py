@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 EARLY_DIR = PROJECT_ROOT / "data" / "early"
 NEAR_M = 200.0  # '일대' 구역은 보통 3만~10만㎡(반경 100~180m) — 대표 지번에서 200m 안이면 근처로 본다
 EARTH_RADIUS_M = 6_371_000.0
-DONE_STAGE = "완료"
+DONE_STAGE_WORDS = ("완료", "준공", "해산", "청산")  # 이미 다 지어진 구역 — 초기 신호가 아니다
 ADMIN_DONG = re.compile(r"(\S+?)\d+동 ")
 
 log = logging.getLogger("early_list")
@@ -63,7 +63,7 @@ def site_address(row: dict[str, str]) -> tuple[str, str, str, str, str]:
     if "자치구" in row:  # 서울 형식
         address = f"서울 {row.get('자치구', '')} {row.get('동', '')} {lot}".strip() if lot else ""
         name = row.get("구역이름") or f"{row.get('동', '')} {lot} 일대"
-        return row.get("구분") or "서울 후보지", name, address, row.get("선정일", ""), row.get("비고", "")
+        return row.get("구분") or "서울 후보지", name, address, row.get("선정일", ""), ""  # 비고는 단계가 아니다(완료 거르기에 걸리지 않게)
     city = row.get("시", "")
     address = f"경기 {city} {row.get('구', '')} {row.get('동', '')} {lot}".replace("  ", " ").strip() if lot else ""
     label = f"{city} {row.get('유형', '')}".strip()
@@ -83,7 +83,7 @@ class EarlyList:
         for path in sorted(folder.glob("*.csv")) if folder.exists() else []:
             for row in _rows(path):
                 label, name, address, when, stage = site_address(row)
-                if stage.startswith(DONE_STAGE):
+                if any(word in stage for word in DONE_STAGE_WORDS):
                     continue  # 이미 다 지어진 구역은 초기 신호가 아니다
                 point = geocoder.geocode(address) if address else None
                 if not point and address and ADMIN_DONG.search(address):
