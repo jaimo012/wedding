@@ -128,6 +128,8 @@ def main() -> int:
         # 법원 문서(사건 화면·현황조사서·매각물건명세서). 감정평가서는 자동 조회가 막혀 있어 사람이 연다.
         steps.append(run_step("경매 법원 문서", ["-m", "auction.court_docs", "--input", str(candidates_path), "--limit", "120"]))
         auction_candidates = read_csv(candidates_path)
+    # 매물별 증거 자료(로드뷰·재개발닷컴 화면·법원 원문·임차인 실명) → 비공개 자료함(구글 드라이브)
+    steps.append(run_step("증거 자료 모으기·올리기", ["evidence.py"]))
     if not args.skip_publish:
         steps.append(publish_site(today))
 
