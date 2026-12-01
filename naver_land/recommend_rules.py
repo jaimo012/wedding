@@ -76,6 +76,15 @@ def housing_problem(detail: dict[str, Any]) -> str:
     return f"설명에 '{found.group(0).strip()}' — 근생·오피스텔이면 주담대·입주권 막힘" if found else ""
 
 
+def region_tier(region: str, rules: dict[str, Any]) -> int:
+    """지역 군(2026-12-02 알파): 서울 1군, 서울 중 은평·노원·성북·관악 2군, 그 밖(경기) 3군."""
+    region = str(region or "")
+    if not region.startswith("서울"):
+        return 3
+    second = (rules.get("지역군") or {}).get("2군_서울구", [])
+    return 2 if any(gu in region.split() for gu in second) else 1
+
+
 def _number(value: Any) -> float | None:
     try:
         return float(str(value).replace(",", ""))

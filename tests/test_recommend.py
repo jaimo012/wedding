@@ -5,7 +5,7 @@ from datetime import date
 
 from naver_land.move_in import move_in
 from naver_land.recommend_card import FILL_ME, render_report
-from naver_land.recommend_rules import cash_needed, housing_problem, sale_rule, score_items
+from naver_land.recommend_rules import cash_needed, housing_problem, region_tier, sale_rule, score_items
 
 TODAY = date(2026, 12, 2)
 DEADLINE = date(2027, 12, 31)
@@ -94,6 +94,23 @@ class HousingTest(unittest.TestCase):
     def test_agent_ads_are_not_flagged(self):
         self.assertEqual(housing_problem({"주용도": "공동주택", "설명": "🏠 아파트·빌라·오피스텔·단독·전원·상가주택"}), "")
         self.assertEqual(housing_problem({"주용도": "공동주택", "설명": "주변 근생시설이 많이 있어 생활이 편리함"}), "")
+
+
+class RegionTierTest(unittest.TestCase):
+    def test_tiers(self):
+        rules = {"지역군": {"2군_서울구": ["은평구", "노원구", "성북구", "관악구"]}}
+        self.assertEqual(region_tier("서울시 중랑구", rules), 1)
+        self.assertEqual(region_tier("서울시 관악구", rules), 2)
+        self.assertEqual(region_tier("경기도 성남시 중원구", rules), 3)
+        self.assertEqual(region_tier("경기도 남양주시", rules), 3)
+
+
+class ByTierTest(unittest.TestCase):
+    def test_quota_per_tier(self):
+        from naver_land.recommend import by_tier
+        cards = [{"군": 1, "n": i} for i in range(5)] + [{"군": 2, "n": 9}, {"군": 3, "n": 10}, {"군": 3, "n": 11}]
+        picked = by_tier(cards, {1: 3, 2: 2, 3: 1})
+        self.assertEqual([c["n"] for c in picked], [0, 1, 2, 9, 10])
 
 
 class CashTest(unittest.TestCase):

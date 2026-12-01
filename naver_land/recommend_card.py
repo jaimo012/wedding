@@ -13,6 +13,7 @@ from datetime import date
 from typing import Any
 
 FILL_ME = "(Chatty 작성)"
+TIER_NAMES = {1: "서울(은평·노원·성북·관악 제외)", 2: "서울 은평·노원·성북·관악", 3: "경기"}
 ROADVIEW_URL = "https://map.kakao.com/link/roadview/{lat},{lng}"
 
 
@@ -56,7 +57,7 @@ def render_card(rank: int, card: dict[str, Any]) -> str:
     row, detail, zone, move, money = card["row"], card["detail"], card["구역"], card["입주"], card["돈"]
     elevator = _value(detail, "엘리베이터")
     lines = [
-        f"## {rank}. {row.get('지역', '').split(' ')[-1]} {row.get('동', '')} — {_eok(card['가격'])} · 점수 {card['점수']}",
+        f"## {rank}. [{card.get('군', '?')}군] {row.get('지역', '').split(' ')[-1]} {row.get('동', '')} — {_eok(card['가격'])} · 점수 {card['점수']}",
         f"> 한 줄 결론: {FILL_ME}",
         "",
         f"[매물 보기]({row.get('링크', '')}) · [로드뷰]({ROADVIEW_URL.format(lat=row.get('위도'), lng=row.get('경도'))})",
@@ -107,6 +108,10 @@ def render_report(cards: list[dict[str, Any]], counts: Counter, rules: dict[str,
         f"- 입주 마감 {rules['입주마감']} · 계약 마감 {rules['계약마감']}. 세입자 만기가 입주 마감 뒤인 매물은 뺐다.",
         "",
     ]
-    body = [render_card(rank, card) for rank, card in enumerate(cards, start=1)]
+    body = []
+    for rank, card in enumerate(cards, start=1):
+        if rank == 1 or card.get("군") != cards[rank - 2].get("군"):
+            body.append(f"# {card.get('군', '?')}군 — {TIER_NAMES.get(card.get('군'), '')}\n")
+        body.append(render_card(rank, card))
     tail = ["## 걸러진 매물", "", "| 이유 | 건수 |", "|---|---|", *[f"| {k} | {v} |" for k, v in counts.items()], ""]
     return "\n".join(head + body + tail)

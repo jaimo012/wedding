@@ -3,9 +3,9 @@
 거르는 순서(하나라도 걸리면 뺀다. 뺀 이유별 개수는 보고서 맨 아래):
   내 판단 탈락 → 1차 탈락 → 최종 구역 '안' 아님(공공 데이터·재개발닷컴 하나라도 '안' 규칙) → 상세 탈락·미수집
   → 역·언덕 탈락 → 매수가 상한 초과 → 1층 → 매수 제한 '불가'(도공복·조합설립 뒤 모아·가로 등) → 입주 '일정 밖'
-남은 매물은 점수(naver_land.recommend_rules.score_items)로 줄 세운다.
+남은 매물은 지역 군(서울 1군 → 은평·노원·성북·관악 2군 → 경기 3군) 먼저, 같은 군 안에서 점수(naver_land.recommend_rules.score_items) 순.
 판단(한 줄 결론·구역 조사)은 Chatty 가 카드를 보고 덧붙인다 — 여기서는 사실과 규칙 결과만 낸다.
-실행: .venv\\Scripts\\python.exe -m naver_land.recommend [--top 5]  → reports/recommend_YYYY-MM-DD.md
+실행: .venv\\Scripts\\python.exe -m naver_land.recommend [--per-tier 3]  → reports/recommend_YYYY-MM-DD.md
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from typing import Any
 
 from naver_land.move_in import move_in
 from naver_land.recommend_card import render_report
-from naver_land.recommend_rules import SALE_NO, cash_needed, housing_problem, load_rules, sale_rule, score_items
+from naver_land.recommend_rules import SALE_NO, cash_needed, housing_problem, load_rules, region_tier, sale_rule, score_items
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VILLA = PROJECT_ROOT / "data" / "villa"
@@ -66,7 +66,7 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
     zone = zone_info(row, jaegebal, signals)
     sale, sale_reasons = sale_rule(zone["유형"], zone["단계"], signals, zone["이름"])
     card = {"row": row, "detail": detail, "구역": zone, "매수제한": sale, "매수제한사유": sale_reasons,
-            "연식": year, "최근연식기준": rules["최근연식_사용승인연도"], "가격": price,
+            "군": region_tier(row.get("지역", ""), rules), "연식": year, "최근연식기준": rules["최근연식_사용승인연도"], "가격": price,
             "돈": cash_needed(price, year, rules), "입주": move_in(detail, date.fromisoformat(rules["입주마감"]), today),
             "로드뷰등급": roadview.get("등급", ""), "로드뷰평": roadview.get("평", ""), "피드백": feedback}
     card["점수항목"] = score_items(row, detail, card)
@@ -90,11 +90,13 @@ def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
         return "매수 제한 불가"
     if card["입주"]["입주판정"] == "일정 밖":
         return "입주 일정 밖"
+    if card["돈"]["남는현금"] < 0:
+        return "현금 부족(자기자본 초과)"
     return ""
 
 
-def pick(rules: dict[str, Any], today: date, top: int) -> tuple[list[dict[str, Any]], Counter]:
-    """후보 파일에서 추천 카드를 뽑는다 → (점수 높은 순 카드 top개, 뺀 이유별 개수)."""
+def pick(rules: dict[str, Any], today: date, quotas: dict[int, int]) -> tuple[list[dict[str, Any]], Counter]:
+    """후보 파일에서 추천 카드를 뽑는다 → (군마다 quotas 개수만큼, 군 순서·점수 순 카드, 뺀 이유별 개수)."""
     from funnel import latest_decisions, user_dropped_ids, villa_zone
     from naver_land.landuse import pnu_of, signals
 
@@ -127,8 +129,19 @@ def pick(rules: dict[str, Any], today: date, top: int) -> tuple[list[dict[str, A
             continue
         cards.append(card)
     counts["추천 후보"] = len(cards)
-    cards.sort(key=lambda c: (-c["점수"], c["가격"]))
-    return one_per_zone(cards)[:top], counts
+    cards.sort(key=lambda c: (c["군"], -c["점수"], c["가격"]))  # 군 순서 먼저(알파 2026-12-02), 같은 군은 점수 순
+    return by_tier(one_per_zone(cards), quotas), counts
+
+
+def by_tier(cards: list[dict[str, Any]], quotas: dict[int, int]) -> list[dict[str, Any]]:
+    """정렬된 카드에서 군마다 정해진 개수만 남긴다(군 순서 유지)."""
+    taken: Counter = Counter()
+    out = []
+    for card in cards:
+        if taken[card["군"]] < quotas.get(card["군"], 0):
+            taken[card["군"]] += 1
+            out.append(card)
+    return out
 
 
 def one_per_zone(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -151,10 +164,13 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     rules = load_rules()
     parser = argparse.ArgumentParser(description="매물 추천 카드 만들기")
-    parser.add_argument("--top", type=int, default=rules.get("추천개수", 5))
+    parser.add_argument("--per-tier", type=int, default=None, help="군마다 이 개수로(안 주면 notes 기준)")
     args = parser.parse_args(argv)
     today = date.today()
-    cards, counts = pick(rules, today, args.top)
+    quotas = {int(k): int(v) for k, v in (rules.get("군별추천개수") or {"1": 3, "2": 2, "3": 1}).items()}
+    if args.per_tier is not None:
+        quotas = {tier: args.per_tier for tier in (1, 2, 3)}
+    cards, counts = pick(rules, today, quotas)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     out = REPORT_DIR / f"recommend_{today.isoformat()}.md"
     out.write_text(render_report(cards, counts, rules, today), encoding="utf-8")
