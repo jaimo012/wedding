@@ -41,8 +41,11 @@ def load_json(path: Path) -> dict[str, Any]:
 
 
 def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], jaegebal: dict[str, Any], done: dict[str, Any],
-                 today: date, limit: int, only: set[str] | None) -> list[dict[str, str]]:
-    """좌표가 있고 아직 안 찍은 후보. 기본은 상세 통과·확인 + 구역 안(재개발닷컴 확인 우선)."""
+                 today: date, limit: int, only: set[str] | None, dropped: set[str] | None = None) -> list[dict[str, str]]:
+    """좌표가 있고 아직 안 찍은 후보. 깔때기: 상세 통과·확인 + 최종 구역 '안'(재개발닷컴 우선) + 내 판단 탈락 아님."""
+    from funnel import villa_ready_for_field_work
+
+    dropped = dropped or set()
     picked = []
     for row in rows:
         no = str(row.get("매물번호") or "")
@@ -51,11 +54,8 @@ def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], jaegebal: 
         if only is not None:
             if no not in only:
                 continue
-        else:
-            status = (details.get(no) or {}).get("상세판정")
-            zone = (jaegebal.get(no) or {}).get("판정") or row.get("구역판정")
-            if status not in ("통과", "확인") or zone != "안":
-                continue
+        elif not villa_ready_for_field_work(no, row, details, jaegebal, dropped):
+            continue
         previous = done.get(no)
         if previous:
             try:
@@ -79,8 +79,10 @@ def main(argv: list[str] | None = None) -> int:
     only = set(args.only.read_text(encoding="utf-8").split()) if args.only else None
     done = load_json(INDEX_PATH)
     today = date.today()
+    from funnel import user_dropped_ids
+
     targets = pick_targets(rows, load_json(VILLA_DIR / "details.json"), load_json(VILLA_DIR / "jaegebal_zone.json"),
-                           done, today, args.limit, only)
+                           done, today, args.limit, only, user_dropped_ids())
     log.info("[로드뷰] 이번에 찍을 것 %d건", len(targets))
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:

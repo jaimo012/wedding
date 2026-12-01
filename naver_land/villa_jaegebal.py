@@ -38,15 +38,18 @@ def load_json(path: Path) -> dict[str, Any]:
 
 
 def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], done: dict[str, Any], today: date,
-                 limit: int) -> list[tuple[str, str]]:
-    """(매물번호, 지번) 목록. 지번이 있고, 아직 안 봤거나 오래된 것. 상세 통과·확인 먼저."""
-    order = {"통과": 0, "확인": 1, "탈락": 3}
+                 limit: int, dropped: set[str] | None = None) -> list[tuple[str, str]]:
+    """(매물번호, 지번) 목록. 깔때기: 상세 통과·확인이고 지번이 있고 내 판단 탈락이 아닌 것만. 공식 지도 '안' 먼저."""
+    dropped = dropped or set()
+    order = {"안": 0, "경계": 1, "초기구역 같은 동": 2, "재개발닷컴 확인": 3}
     todo = []
     for row in rows:
         no = str(row.get("매물번호") or "")
         jibun = (details.get(no) or {}).get("지번") or ""
-        if not no or not jibun:
+        if not no or not jibun or f"v:{no}" in dropped:
             continue
+        if (details.get(no) or {}).get("상세판정") not in ("통과", "확인"):
+            continue  # 상세에서 떨어진 매물은 재개발닷컴을 안 본다
         previous = done.get(no)
         if previous and previous.get("지번") == jibun:
             try:
@@ -54,7 +57,7 @@ def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], done: dict
                     continue
             except ValueError:
                 pass
-        todo.append((order.get((details.get(no) or {}).get("상세판정", ""), 2), no, jibun))
+        todo.append((order.get(row.get("구역판정", ""), 5), no, jibun))
     todo.sort()
     return [(no, jibun) for _, no, jibun in todo[:limit]]
 
@@ -77,7 +80,9 @@ def main(argv: list[str] | None = None) -> int:
     details = load_json(DETAILS_PATH)
     done = load_json(RESULT_PATH)
     today = date.today()
-    targets = pick_targets(rows, details, done, today, args.limit)
+    from funnel import user_dropped_ids
+
+    targets = pick_targets(rows, details, done, today, args.limit, user_dropped_ids())
     log.info("[재개발닷컴 확인] 지번 있는 후보 중 이번에 볼 것 %d건(상한 %d) / 이미 본 것 %d건", len(targets), args.limit, len(done))
     if not targets:
         return 0

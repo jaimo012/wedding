@@ -111,23 +111,25 @@ def main() -> int:
 
     if early_zones_stale():
         steps.append(run_step("재개발닷컴 초기구역 사전", ["-m", "naver_land.jaegebal_catalog"]))
+    # 깔때기 순서(2026-12-01 알파 결정): 싸고 많이 거르는 단계 먼저, 비싼 단계는 살아남은 것만(funnel.py).
+    # 아침 7시 브리핑에 꼭 필요한 것(목록·구역·경매 문서)을 먼저 끝내고, 밀린 물량을 채우는 단계는 뒤로 둔다.
     villa_candidates: list[dict[str, str]] = []
+    auction_candidates: list[dict[str, str]] = []
     if not args.skip_villa:
         steps.append(run_step("네이버 빌라 수집", ["-m", "naver_land.villa"]))
         steps.append(run_step("빌라 구역 판정", ["-m", "naver_land.zone_tag", "--track-state"]))
-        # 상세 분석: 신규·변동 먼저, 하루 상한 안에서 아직 못 본 후보를 채운다
-        steps.append(run_step("빌라 상세 분석", ["-m", "naver_land.villa_detail", "--limit", "1200"]))
-        # 구역 안/밖 최종 확인은 재개발닷컴 지번 검색(알파 원칙), 그다음 구역 안 후보 로드뷰 미리 찍기
-        steps.append(run_step("빌라 재개발닷컴 확인", ["-m", "naver_land.villa_jaegebal", "--limit", "1500"]))
-        steps.append(run_step("빌라 로드뷰 미리 찍기", ["-m", "naver_land.roadview", "--limit", "150"]))
         villa_candidates = read_csv(PROJECT_ROOT / "data" / "villa" / "candidates_latest.csv")
-    auction_candidates: list[dict[str, str]] = []
     if not args.skip_auction:
-        steps.append(run_step("오늘의경매 수집", ["-m", "auction.today77"]))
+        steps.append(run_step("오늘의경매 수집", ["-m", "auction.today77"]))  # 재개발닷컴 지번 확인까지 포함
         candidates_path = PROJECT_ROOT / "data" / "auction" / f"candidates_{today:%Y%m%d}.csv"
-        # 법원 문서(사건 화면·현황조사서·매각물건명세서). 감정평가서는 자동 조회가 막혀 있어 사람이 연다.
-        steps.append(run_step("경매 법원 문서", ["-m", "auction.court_docs", "--input", str(candidates_path), "--limit", "120"]))
+        # 법원 문서: 재개발닷컴 '안'·미확인만(구역 밖은 안 받음). 감정평가서는 자동 조회가 막혀 사람이 연다.
+        steps.append(run_step("경매 법원 문서", ["-m", "auction.court_docs", "--input", str(candidates_path), "--limit", "60"]))
         auction_candidates = read_csv(candidates_path)
+    if not args.skip_villa:
+        # 상세(지번 얻기·대출 막힘 등) → 재개발닷컴 지번 확인(상세 통과·확인만) → 로드뷰(구역 안만). 밀린 물량은 상한으로 나눠 처리.
+        steps.append(run_step("빌라 상세 분석", ["-m", "naver_land.villa_detail", "--limit", "800"]))
+        steps.append(run_step("빌라 재개발닷컴 확인", ["-m", "naver_land.villa_jaegebal", "--limit", "800"]))
+        steps.append(run_step("빌라 로드뷰 미리 찍기", ["-m", "naver_land.roadview", "--limit", "80"]))
     # 매물별 증거 자료(로드뷰·재개발닷컴 화면·법원 원문·임차인 실명) → 비공개 자료함(구글 드라이브)
     steps.append(run_step("증거 자료 모으기·올리기", ["evidence.py"]))
     if not args.skip_publish:

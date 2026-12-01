@@ -180,12 +180,20 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     import csv
 
-    villa_ids = args.villa_only.read_text(encoding="utf-8").split() if args.villa_only else list(load_json(DATA / "roadview" / "index.json"))
-    auction_files = sorted((DATA / "auction").glob("candidates_2*.csv"))
-    auction_rows = []
-    if auction_files:
-        with auction_files[-1].open(encoding="utf-8-sig", newline="") as file:
-            auction_rows = [r for r in csv.DictReader(file) if r.get("1차판정") != "탈락"]
+    sys.path.insert(0, str(PROJECT_ROOT))
+    from funnel import auction_ready_for_docs, latest_auction_rows, user_dropped_ids, villa_ready_for_field_work
+
+    dropped = user_dropped_ids()
+    if args.villa_only:
+        villa_ids = args.villa_only.read_text(encoding="utf-8").split()
+    else:
+        # 깔때기: 로드뷰를 찍은 것 중 지금도 상세 통과·구역 안·내 판단 탈락 아님인 것만
+        with (DATA / "villa" / "candidates_latest.csv").open(encoding="utf-8-sig", newline="") as file:
+            villa_rows = {r["매물번호"]: r for r in csv.DictReader(file) if r.get("매물번호")}
+        details, jz = load_json(DATA / "villa" / "details.json"), load_json(DATA / "villa" / "jaegebal_zone.json")
+        villa_ids = [no for no in load_json(DATA / "roadview" / "index.json")
+                     if no in villa_rows and villa_ready_for_field_work(no, villa_rows[no], details, jz, dropped)]
+    auction_rows = [r for r in latest_auction_rows() if auction_ready_for_docs(r, dropped)]
     if args.auction_only:
         wanted = set(args.auction_only.read_text(encoding="utf-8").split())
         auction_rows = [r for r in auction_rows if r.get("사건키") in wanted]

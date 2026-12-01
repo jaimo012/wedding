@@ -155,8 +155,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=200)
     parser.add_argument("--headed", action="store_true")
     args = parser.parse_args(argv)
+    from funnel import auction_ready_for_docs, user_dropped_ids
+
+    dropped = user_dropped_ids()
     with args.input.open(encoding="utf-8-sig", newline="") as file:
-        rows = [r for r in csv.DictReader(file) if r.get("1차판정") != "탈락"]
+        all_rows = list(csv.DictReader(file))
+    # 깔때기: 재개발닷컴 '안'·미확인만(밖·같은 동 초기구역은 구역 밖이라 법원 문서를 안 받는다), 내 판단 탈락 제외
+    rows = [r for r in all_rows if auction_ready_for_docs(r, dropped)]
+    log.info("[깔때기] 경매 %d건 중 법원 문서 대상 %d건", len(all_rows), len(rows))
     if args.only:
         wanted = set(args.only.read_text(encoding="utf-8").split())
         rows = [r for r in rows if r.get("사건키") in wanted]

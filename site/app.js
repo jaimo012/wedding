@@ -37,7 +37,7 @@
   }
   const defaults = { tab: "villa", q: "", regions: [], zoneNames: [], zones: [], verdicts: [], reviews: [], priceMin: "", priceMax: "",
     areaMin: "", areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false,
-    showHidden: false, showPending: false, details: [], sort: "smart", view: "card" };
+    showHidden: false, showPending: false, showOutside: false, details: [], sort: "smart", view: "card" };
   const ui = Object.assign({}, defaults, load(STORE.ui, {}));
   for (const key of ["regions", "zoneNames", "zones", "verdicts", "reviews", "details"]) ui[key] = Array.isArray(ui[key]) ? [...ui[key]] : [];
   const DETAIL_ORDER = ["통과", "확인", "탈락", "분석 전"];
@@ -195,7 +195,9 @@
     }
     if (ui.regions.length && !ui.regions.includes(item.region)) return false;
     if (ui.zoneNames.length && !inPickedZone(item)) return false;
-    if (ui.zones.length && item.kind === "villa" && !ui.zones.includes(item.zone)) return false;
+    // 깔때기: 재개발닷컴 확인상 구역 '밖'은 기본으로 숨긴다(스위치·'밖' 칩·관심 탭에서는 보임)
+    if (item.zone === "밖" && !ui.showOutside && !ui.zones.includes("밖") && ui.tab !== "fav") return false;
+    if (ui.zones.length && !ui.zones.includes(item.zone)) return false;
     if (ui.verdicts.length && !ui.verdicts.includes(item.verdict)) return false;
     const price = item.priceManwon;
     if (ui.priceMin !== "" && (price === null || price === undefined || price < Number(ui.priceMin) * 10000)) return false;
@@ -253,7 +255,7 @@
     const items = baseItems();
     const regions = [...countBy(items, "region")].sort((a, b) => a[0].localeCompare(b[0], "ko"));
     buildChips($("#regionChips"), regions, ui.regions, (v) => { toggleIn(ui.regions, v); refresh(); });
-    const zones = [...countBy(items.filter((i) => i.kind === "villa"), "zone")].sort((a, b) => ZONE_ORDER.indexOf(a[0]) - ZONE_ORDER.indexOf(b[0]));
+    const zones = [...countBy(items, "zone")].sort((a, b) => ZONE_ORDER.indexOf(a[0]) - ZONE_ORDER.indexOf(b[0]));
     buildChips($("#zoneChips"), zones, ui.zones, (v) => { toggleIn(ui.zones, v); refresh(); });
     const verdicts = [...countBy(items, "verdict")].sort((a, b) => VERDICT_ORDER.indexOf(a[0]) - VERDICT_ORDER.indexOf(b[0]));
     buildChips($("#verdictChips"), verdicts, ui.verdicts, (v) => { toggleIn(ui.verdicts, v); refresh(); });
@@ -265,7 +267,7 @@
     renderQuick(items);
     const active = ui.regions.length + ui.zoneNames.length + ui.zones.length + ui.verdicts.length + ui.reviews.length + ui.details.length +
       ["priceMin", "priceMax", "areaMin", "areaMax", "ddayMax", "priceBand", "areaBand"].filter((k) => ui[k] !== "").length +
-      ["onlyNew", "hideFirst", "onlyEarly", "showHidden", "showPending"].filter((k) => ui[k]).length;
+      ["onlyNew", "hideFirst", "onlyEarly", "showHidden", "showPending", "showOutside"].filter((k) => ui[k]).length;
     $("#filterBadge").hidden = active === 0;
     $("#filterBadge").textContent = active;
   }
@@ -944,9 +946,11 @@
     const shown = sortItems(base.filter(matches));
     const dropped = base.filter(isDropped).length;
     const pendingCount = ui.tab === "fav" || ui.showPending ? 0 : base.filter((i) => detailStatusOf(i) === "분석 전").length;
+    const outsideCount = ui.tab === "fav" || ui.showOutside || ui.zones.includes("밖") ? 0 : base.filter((i) => i.zone === "밖").length;
     const detailDropped = ui.tab === "fav" || ui.details.includes("탈락") ? 0 : base.filter((i) => detailStatusOf(i) === "탈락").length;
     $("#resultLine").textContent = `${shown.length}건 표시 / 전체 ${base.length}건` +
-      `${pendingCount ? ` · 분석 전 ${pendingCount}건 숨김` : ""}${detailDropped ? ` · 상세 탈락 ${detailDropped}건 숨김` : ""}` +
+      `${outsideCount ? ` · 구역 밖 ${outsideCount}건 숨김` : ""}${pendingCount ? ` · 분석 전 ${pendingCount}건 숨김` : ""}` +
+      `${detailDropped ? ` · 분석 탈락 ${detailDropped}건 숨김` : ""}` +
       `${dropped && !ui.showHidden && !ui.reviews.includes("탈락") && ui.tab !== "fav" ? ` · 내 판단 탈락 ${dropped}건 제외` : ""}`;
     const list = $("#list");
     const filterKey = JSON.stringify([ui.tab, ui.q, ui.regions, ui.zoneNames, ui.zones, ui.verdicts, ui.reviews, ui.details, ui.priceMin, ui.priceMax,
@@ -1037,7 +1041,7 @@
 
   /* ---------- 입력 연결 ---------- */
   const NUMBER_KEYS = ["priceMin", "priceMax", "areaMin", "areaMax", "ddayMax"];
-  const SWITCH_KEYS = ["onlyNew", "hideFirst", "onlyEarly", "showHidden", "showPending"];
+  const SWITCH_KEYS = ["onlyNew", "hideFirst", "onlyEarly", "showHidden", "showPending", "showOutside"];
   function bindInputs() {
     // 탭을 바꿔도 지역·구역 선택은 그대로 둔다(매매·경매를 같은 지역으로 비교하려고).
     for (const button of document.querySelectorAll(".tab")) button.addEventListener("click", () => { ui.tab = button.dataset.tab; refresh(); });
@@ -1081,7 +1085,8 @@
     $("#resetFilters").addEventListener("click", () => {
       zoneQuery = ""; $("#zoneQ").value = "";
       Object.assign(ui, { q: "", regions: [], zoneNames: [], zones: [], verdicts: [], reviews: [], details: [], priceMin: "", priceMax: "", areaMin: "",
-        areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false, showHidden: false, showPending: false });
+        areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false, showHidden: false, showPending: false,
+        showOutside: false });
       $("#q").value = "";
       for (const key of NUMBER_KEYS) $(`#${key}`).value = "";
       for (const key of SWITCH_KEYS) $(`#${key}`).checked = false;

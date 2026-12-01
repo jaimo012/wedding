@@ -1,0 +1,89 @@
+"""단계별 거르기(깔때기) — 앞 단계에서 떨어진 매물은 뒤의 비싼 작업(로드뷰·법원 문서·증거 자료)을 하지 않는다.
+
+순서(2026-12-01 알파 결정): 1차 규칙 → 공식 구역 지도 → 네이버 상세(매매, 지번 얻기) → 재개발닷컴 지번 확인 → 내 판단
+→ 로드뷰 / 법원 문서 → 증거 자료.
+- 재개발닷컴 지번 확인이 '밖'이면 끝(최종 판정 — 알파 원칙).
+- 알파·유진 중 누구라도 피드백 시트에 '탈락'을 남긴 매물은 끝.
+- 지번이 없어 재개발닷컴을 못 본 매물은 공식 지도 '안'만 계속 간다.
+피드백 시트는 하루 한 번 읽어 data/feedback_cache.json 에 둔다(시트가 안 열려도 캐시로 계속 돈다).
+"""
+from __future__ import annotations
+
+import csv
+import json
+import logging
+import re
+import urllib.request
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+DATA = PROJECT_ROOT / "data"
+FEEDBACK_CACHE = DATA / "feedback_cache.json"
+WEB_APP_URL = "https://script.google.com/macros/s/AKfycbykqad3GBN7p0WYdmVQBMWB_G_tcAqiB03GzulpMRhbpfekLQxhEfZMJ5U9SfmDIp9x/exec"
+
+log = logging.getLogger("funnel")
+
+
+def _load(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _secret() -> str:
+    env = PROJECT_ROOT / ".env"
+    match = re.search(r"^FEEDBACK_SECRET=(.*)$", env.read_text(encoding="utf-8"), re.M) if env.exists() else None
+    return match.group(1).strip() if match else ""
+
+
+def user_dropped_ids(refresh: bool = True) -> set[str]:
+    """피드백 시트에서 '탈락'인 매물ID('v:번호'·'a:사건키'). 오늘 이미 읽었으면 캐시를 쓴다."""
+    cache = _load(FEEDBACK_CACHE)
+    if refresh and cache.get("읽은날") != date.today().isoformat() and _secret():
+        try:
+            body = json.dumps({"secret": _secret(), "action": "list"}).encode()
+            request = urllib.request.Request(WEB_APP_URL, data=body, headers={"Content-Type": "text/plain;charset=utf-8"})
+            rows = json.loads(urllib.request.urlopen(request, timeout=60).read()).get("rows", [])
+            cache = {"읽은날": date.today().isoformat(), "rows": rows}
+            FEEDBACK_CACHE.parent.mkdir(parents=True, exist_ok=True)
+            FEEDBACK_CACHE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        except Exception as error:  # noqa: BLE001 — 시트가 안 열려도 수집은 계속
+            log.warning("피드백 시트를 못 읽음 — 어제 캐시로: %s", error)
+    return {str(r.get("id")) for r in cache.get("rows", []) if r.get("decision") == "탈락"}
+
+
+def villa_zone(no: str, row: dict[str, str], jaegebal: dict[str, Any]) -> str:
+    """매매 최종 구역 판정: 재개발닷컴 확인 결과가 있으면 그것, 없으면 공식 지도."""
+    result = jaegebal.get(str(no)) or {}
+    return result.get("판정") if result.get("판정") in ("안", "밖") else (row.get("구역판정") or "")
+
+
+def villa_passes_detail(no: str, details: dict[str, Any]) -> bool:
+    """상세 분석 통과·확인(탈락·분석 전은 다음 단계로 안 간다)."""
+    return (details.get(str(no)) or {}).get("상세판정") in ("통과", "확인")
+
+
+def villa_ready_for_field_work(no: str, row: dict[str, str], details: dict[str, Any], jaegebal: dict[str, Any],
+                               dropped: set[str]) -> bool:
+    """로드뷰·증거 자료 대상: 상세 통과·확인 + 최종 구역 '안' + 내 판단 탈락 아님."""
+    return (f"v:{no}" not in dropped and villa_passes_detail(no, details)
+            and villa_zone(no, row, jaegebal) == "안")
+
+
+def auction_ready_for_docs(row: dict[str, str], dropped: set[str]) -> bool:
+    """법원 문서·증거 자료 대상: 1차 탈락 아님 + 재개발닷컴 '안' 또는 미확인 + 내 판단 탈락 아님.
+    경매의 '초기구역 같은 동'은 재개발닷컴 지번 확인상 '밖'이라 제외한다."""
+    if row.get("1차판정") == "탈락" or f"a:{row.get('사건키')}" in dropped:
+        return False
+    return row.get("구역판정") in ("안", "재개발닷컴 확인", "")
+
+
+def latest_auction_rows() -> list[dict[str, str]]:
+    files = sorted((DATA / "auction").glob("candidates_2*.csv"))
+    if not files:
+        return []
+    with files[-1].open(encoding="utf-8-sig", newline="") as file:
+        return list(csv.DictReader(file))
