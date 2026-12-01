@@ -58,6 +58,28 @@ function doPost(e) {
       console.log('upload ' + body.id + ' ' + body.name + ' (' + (Date.now() - started) + 'ms)');
       return jsonOut({ ok: true, saved: saved });
     }
+    if (body.action === 'deleteAll') {
+      // 모든 매물 폴더에서 같은 이름 파일을 한 번에 휴지통으로(요청 한 번 — 2026-12-01 하나씩 지우니 너무 느렸다)
+      const name = String(body.name || '');
+      let trashed = 0;
+      const folders = mediaRoot().getFolders();
+      while (folders.hasNext()) {
+        const files = folders.next().getFilesByName(name);
+        while (files.hasNext()) { files.next().setTrashed(true); trashed++; }
+      }
+      console.log('deleteAll ' + name + ' ' + trashed);
+      return jsonOut({ ok: true, trashed: trashed });
+    }
+    if (body.action === 'delete') {
+      const folder = itemFolder(cleanText(body.id, 80), false);
+      let trashed = 0;
+      if (folder) {
+        const files = folder.getFilesByName(String(body.name || ''));
+        while (files.hasNext()) { files.next().setTrashed(true); trashed++; }
+      }
+      console.log('delete ' + body.id + ' ' + body.name + ' ' + trashed);
+      return jsonOut({ ok: true, trashed: trashed });
+    }
     if (body.action === 'media') {
       const files = listMedia(cleanText(body.id, 80));
       console.log('media ' + body.id + ' ' + files.length + '개 (' + (Date.now() - started) + 'ms)');

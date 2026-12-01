@@ -89,6 +89,9 @@ def main(argv: list[str] | None = None) -> int:
     counts: dict[str, int] = {}
     with open_lookup() as lookup:
         for index, (no, jibun) in enumerate(targets, start=1):
+            if lookup.blocked:
+                log.error("[재개발닷컴 확인] 봇 검사로 %d/%d 에서 멈춤 — 남은 건 내일", index - 1, len(targets))
+                break
             result = lookup.search(jibun)
             if result["판정"] == VERDICT_UNKNOWN and result.get("오류"):
                 continue  # 일시 오류는 저장하지 않고 다음에 다시 본다
@@ -102,8 +105,8 @@ def main(argv: list[str] | None = None) -> int:
                 lookup.save()
                 log.info("[재개발닷컴 확인] %d/%d %s", index, len(targets), counts)
     RESULT_PATH.write_text(json.dumps(done, ensure_ascii=False, indent=0), encoding="utf-8")
-    log.info("[요약] %s (화면 요청 %d회, 누적 %d건)", counts, lookup.requests, len(done))
-    return 0
+    log.info("[요약] %s (화면 요청 %d회, 누적 %d건)%s", counts, lookup.requests, len(done), " — 봇 검사로 중단" if lookup.blocked else "")
+    return 3 if lookup.blocked else 0
 
 
 if __name__ == "__main__":

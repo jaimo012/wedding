@@ -106,13 +106,8 @@ def capture_images(villa_ids: list[str], auction_rows: list[dict[str, str]]) -> 
                 page.goto(png.as_uri())
                 page.screenshot(path=str(target), type="jpeg", quality=70, clip={"x": 0, "y": 0, "width": 1280, "height": 800})
                 made += 1
-            result = jz.get(no) or {}
-            made += shoot_jaegebal(page, folder, result.get("구역번호", ""), result.get("주소번호", ""))
-        for row in auction_rows:
-            link = row.get("재개발닷컴링크", "")
-            match = re.search(r"/(?:develops/(\d+)/)?addresses/(\d+)", link)
-            if match:
-                made += shoot_jaegebal(page, item_dir(f"a:{row['사건키']}"), match.group(1) or "", match.group(2))
+        # 재개발닷컴 필지 화면 캡처는 뺐다(2026-12-01): 필지 페이지를 몰아서 열자 봇 검사가 떴고, 찍힌 99장이 전부 검사 화면이었다.
+        # 상세의 '재개발닷컴' 버튼이 그 필지 페이지로 바로 가므로 캡처 없이 직접 보면 된다.
         browser.close()
     return made
 

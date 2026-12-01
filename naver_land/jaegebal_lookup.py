@@ -41,6 +41,14 @@ VERDICT_UNKNOWN = "검색 결과 없음"
 
 log = logging.getLogger("jaegebal_lookup")
 
+# 재개발닷컴 앞단의 봇 검사 화면(2026-12-01 실제로 뜸 — 필지 페이지 캡처가 몰린 뒤). 보이면 그날은 더 접속하지 않는다(우회 금지).
+BLOCK_MARKERS = ("confirm you are human", "complete the security check", "보안 검사", "로봇이 아닙니다")
+
+
+def is_block_page(text: str) -> bool:
+    lowered = (text or "").lower()
+    return any(marker in lowered for marker in BLOCK_MARKERS)
+
 
 def lot_key(text: str) -> str:
     """'서울 서초구 서초동 1603-71' / '서초동 1603-71 ○○빌라' → '서초동 1603-71'. 못 찾으면 빈 문자열."""
@@ -90,9 +98,22 @@ class JaegebalLookup:
             except (OSError, json.JSONDecodeError):
                 pass
         self.requests = 0
+        self.blocked = False
 
     def _pause(self) -> None:
-        time.sleep(random.uniform(2.0, 4.0))
+        time.sleep(random.uniform(4.0, 8.0))  # 2026-12-01 봇 검사 뒤 2~4초 → 4~8초로 늦춤
+
+    def _check_block(self) -> bool:
+        """지금 화면이 봇 검사면 막힘으로 표시하고 True. 이후 이 실행에서는 접속하지 않는다."""
+        try:
+            text = self.page.inner_text("body")[:600]
+        except Exception:  # noqa: BLE001
+            return False
+        if is_block_page(text):
+            if not self.blocked:
+                log.error("재개발닷컴 봇 검사 화면 — 오늘은 더 접속하지 않는다(우회하지 않음). 저장된 결과만 쓴다")
+            self.blocked = True
+        return self.blocked
 
     def search(self, query: str) -> dict[str, Any]:
         key = lot_key(query)
@@ -101,11 +122,15 @@ class JaegebalLookup:
         cached = self.cache["지번"].get(key)
         if cached:
             return {**cached, "지번": key}
+        if self.blocked:
+            return {"판정": VERDICT_UNKNOWN, "구역번호": "", "주소번호": "", "구역이름": "", "지번": key, "오류": "봇 검사로 중단"}
         self._pause()
         self.requests += 1
         try:
             if not self.page.url.startswith(HOME):
                 self.page.goto(HOME, wait_until="domcontentloaded", timeout=45_000)
+            if self._check_block():
+                return {"판정": VERDICT_UNKNOWN, "구역번호": "", "주소번호": "", "구역이름": "", "지번": key, "오류": "봇 검사로 중단"}
             box = self.page.locator(SEARCH_INPUT).first
             box.click()
             box.fill("")
@@ -131,11 +156,15 @@ class JaegebalLookup:
         cached = self.cache["구역"].get(zone_id)
         if cached and cached.get("확인일", "") >= date.fromordinal(date.today().toordinal() - 7).isoformat():
             return cached
+        if self.blocked:
+            return cached or {"이름": "", "유형": "", "단계": ""}
         self._pause()
         self.requests += 1
         info: dict[str, str] = {"이름": "", "유형": "", "단계": ""}
         try:
             self.page.goto(f"{HOME}develops/{zone_id}", wait_until="domcontentloaded", timeout=45_000)
+            if self._check_block():
+                return cached or {"이름": "", "유형": "", "단계": ""}
             # 구역 패널은 늦게 뜰 때가 있다(신림10구역: 2.5초로는 부족) → 단계 글자가 보일 때까지 최대 10초 기다린다
             stage = ""
             for _ in range(20):
@@ -166,7 +195,8 @@ class JaegebalLookup:
         except Exception as error:  # noqa: BLE001
             log.warning("재개발닷컴 구역 %s 읽기 실패: %s", zone_id, error)
         info["확인일"] = date.today().isoformat()
-        self.cache["구역"][zone_id] = info
+        if info.get("단계") or info.get("유형"):  # 빈 결과(막힘·오류)는 저장하지 않는다
+            self.cache["구역"][zone_id] = info
         self.page.goto(HOME, wait_until="domcontentloaded", timeout=45_000)
         return info
 
