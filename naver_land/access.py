@@ -1,7 +1,8 @@
 """역 접근성·언덕 기준 — 알파 피드백(2026-12-02 탈락 30건: 역·교통 22, 언덕 14)에서 뽑은 기준으로 후보를 거른다.
 
 기준(숫자는 config/access_rules.json):
-  ① 서울: 가장 가까운 지하철역 직선거리 800m 초과 → 탈락 / 경기: 감점만
+  ① 서울: 가장 가까운 일반 지하철역(경전철 뺀 것) 직선거리 800m 초과 → 탈락 / 경기: 감점만
+     경전철(신림선·우이신설선 등)은 지양(2026-12-02 알파) — 경전철역만 800m 안이면 탈락 대신 감점
   ② 가장 가까운 역보다 30m 이상 높은 곳 → 탈락(언덕)
   ③ 구별 허용 역: 은평구는 연신내·불광역, 노원구는 노원·중계·하계·광운대역 반경 800m 안만
   ④ 사용승인 2019년 이후 신축 → 탈락 아님, '입주권 확인 필수' 경고(사이트·브리핑)
@@ -53,25 +54,41 @@ def gu_of(region: str) -> str:
     return next((p for p in reversed(parts) if p.endswith("구")), "")
 
 
+def is_light_rail(station: str, rules: dict[str, Any]) -> bool:
+    """카카오 역 이름('서원역 신림선')의 노선이 경전철이면 True(2026-12-02 알파: 경전철은 지양)."""
+    return any(line in str(station or "") for line in rules.get("경전철노선", []))
+
+
 def evaluate(region: str, station: str, dist: float | None, climb: float | None,
-             allowed_dists: dict[str, float] | None, built_year: Any, rules: dict[str, Any]) -> dict[str, str]:
-    """한 매물의 접근성 판정(순수 함수). allowed_dists = {허용역 이름: 직선거리m} — 그 구에 허용역 규칙이 없으면 None."""
+             allowed_dists: dict[str, float] | None, built_year: Any, rules: dict[str, Any],
+             light_station: str = "", light_dist: float | None = None) -> dict[str, str]:
+    """한 매물의 접근성 판정(순수 함수). station·dist = 가장 가까운 일반 지하철역(경전철 뺀 것).
+    light_station·light_dist = 일반역보다 가까운 경전철역(없으면 빈 값).
+    경전철은 지양: 거리 기준은 일반역으로 잰다. 서울에서 일반역이 기준보다 멀고 경전철만 가까우면 탈락 대신 감점.
+    allowed_dists = {허용역 이름: 직선거리m} — 그 구에 허용역 규칙이 없으면 None."""
     reasons: list[str] = []
     verdict = VERDICT_PASS
     seoul = str(region).startswith("서울")
-    if dist is None:
+    light_near = light_dist is not None and light_dist <= rules["서울_역최대m"]
+    heavy_text = f"일반 지하철 {dist:.0f}m" if dist is not None else "3km 안 일반 지하철 없음"
+    if dist is None and light_dist is None:
         verdict = VERDICT_UNKNOWN
         reasons.append("좌표·역 정보 없음")
-    else:
-        if seoul and dist > rules["서울_역최대m"]:
-            verdict = VERDICT_DROP
-            reasons.append(f"역 직선 {dist:.0f}m(>{rules['서울_역최대m']}m)")
-        elif not seoul and dist > rules["경기_역감점m"]:
+    elif seoul and (dist is None or dist > rules["서울_역최대m"]):
+        if light_near:
             verdict = VERDICT_MINUS
-            reasons.append(f"역 직선 {dist:.0f}m(감점)")
+            reasons.append(f"경전철({light_station})만 가까움 — {heavy_text}(경전철 지양)")
+        else:
+            verdict = VERDICT_DROP
+            reasons.append(f"역 직선 {dist:.0f}m(>{rules['서울_역최대m']}m)" if dist is not None else heavy_text)
+    elif not seoul and (dist is None or dist > rules["경기_역감점m"]):
+        verdict = VERDICT_MINUS
+        reasons.append(f"역 직선 {dist:.0f}m(감점)" if dist is not None else heavy_text)
+    elif light_station:
+        reasons.append(f"경전철 {light_station} {light_dist:.0f}m가 더 가까움(일반역 기준으로 판정)")
     if climb is not None and climb >= rules["언덕_역보다높이m"]:
         verdict = VERDICT_DROP
-        reasons.append(f"{station or '역'}보다 {climb:.0f}m 높음(언덕)")
+        reasons.append(f"가까운 역보다 {climb:.0f}m 높음(언덕)")
     if allowed_dists is not None:
         near = [name for name, d in allowed_dists.items() if d <= rules["허용역반경m"]]
         if not near:
@@ -118,24 +135,47 @@ class AccessJudge:
             log.warning("카카오 역 검색 실패: %s", type(error).__name__)
             return []
 
-    def nearest(self, lat: Any, lng: Any) -> dict[str, Any] | None:
-        point = self._pt(lat, lng)
-        if point not in self.stations:
-            docs = self._kakao(CATEGORY_URL, {"category_group_code": "SW8", "x": lng, "y": lat, "radius": 3000, "sort": "distance", "size": 1})
+    @staticmethod
+    def _station_entry(doc: dict[str, Any], lat: Any, lng: Any) -> dict[str, Any]:
+        y, x = float(doc["y"]), float(doc["x"])
+        raw = str(doc.get("distance") or "")
+        # 카카오가 거리 칸을 비워 줄 때가 있다(2026-12-02) — 그땐 좌표로 직선거리를 잰다
+        meters = int(raw) if raw.isdigit() else round(distance_m(float(lat), float(lng), y, x))
+        return {"역": doc["place_name"], "거리m": meters, "위도": y, "경도": x}
+
+    def _search_stations(self, lat: Any, lng: Any) -> list[dict[str, Any]] | None:
+        """가까운 순 역 목록(최대 3쪽·45곳). 일반 지하철역이 나오면 거기서 멈춘다. 키가 없으면 None."""
+        found: list[dict[str, Any]] = []
+        for page in (1, 2, 3):
+            docs = self._kakao(CATEGORY_URL, {"category_group_code": "SW8", "x": lng, "y": lat, "radius": 3000,
+                                              "sort": "distance", "size": 15, "page": page})
             if not docs and not self.key:
                 return None
-            entry: dict[str, Any] = {}
-            if docs:
-                y, x = float(docs[0]["y"]), float(docs[0]["x"])
-                raw = str(docs[0].get("distance") or "")
-                # 카카오가 거리 칸을 비워 줄 때가 있다(2026-12-02) — 그땐 좌표로 직선거리를 잰다
-                meters = int(raw) if raw.isdigit() else round(distance_m(float(lat), float(lng), y, x))
-                entry = {"역": docs[0]["place_name"], "거리m": meters, "위도": y, "경도": x}
-            self.stations[point] = entry
-            if self.calls % 200 == 0:
-                self.save()  # 중간 저장 — 중간에 멈춰도 다시 묻지 않게
-            time.sleep(0.05)
-        return self.stations[point] or None
+            found += [self._station_entry(d, lat, lng) for d in docs]
+            if len(docs) < 15 or any(not is_light_rail(s["역"], self.rules) for s in found):
+                break
+        return found
+
+    def nearest(self, lat: Any, lng: Any) -> dict[str, Any] | None:
+        """가장 가까운 역(경전철 포함) + '일반' 칸에 가장 가까운 일반 지하철역(3km 안에 없으면 빈 사전)."""
+        point = self._pt(lat, lng)
+        entry = self.stations.get(point)
+        if entry is not None and (not entry or "일반" in entry):
+            return entry or None
+        if entry and not is_light_rail(entry["역"], self.rules):
+            entry["일반"] = {k: entry[k] for k in ("역", "거리m", "위도", "경도")}  # 옛 캐시: 가장 가까운 역이 이미 일반역
+            return entry
+        found = self._search_stations(lat, lng)
+        if found is None:
+            return None
+        entry = dict(found[0]) if found else {}
+        if entry:
+            entry["일반"] = next((s for s in found if not is_light_rail(s["역"], self.rules)), {})
+        self.stations[point] = entry
+        if self.calls % 200 == 0:
+            self.save()  # 중간 저장 — 중간에 멈춰도 다시 묻지 않게
+        time.sleep(0.05)
+        return entry or None
 
     def station_point(self, name: str) -> tuple[float, float] | None:
         key = f"역:{name}"
@@ -187,9 +227,11 @@ class AccessJudge:
                              [(a, b) for _, a, b, s in found if a is not None])
         out = []
         for row, lat, lng, station in found:
-            dist = float(station["거리m"]) if station else None
+            heavy = (station or {}).get("일반") or {}
+            dist = float(heavy["거리m"]) if heavy else None
+            light = station if station and is_light_rail(station["역"], self.rules) else None
             climb = None
-            if station:
+            if station:  # 언덕은 걸어서 가는 가장 가까운 역(경전철 포함) 기준 — 피드백으로 맞춘 기준 그대로
                 here, there = self.elev.get(self._pt(lat, lng)), self.elev.get(self._pt(station["위도"], station["경도"]))
                 climb = here - there if here is not None and there is not None else None
             gu = gu_of(row.get("지역", ""))
@@ -197,8 +239,10 @@ class AccessJudge:
             if gu in allowed_points and lat is not None:
                 allowed = {n: distance_m(lat, lng, *p) for n, p in allowed_points[gu].items() if p}
             year = (built_years or {}).get(str(row.get(id_key) or ""))
-            result = evaluate(row.get("지역", ""), station["역"] if station else "", dist, climb, allowed, year, self.rules)
-            result.update({"가까운역": station["역"] if station else "", "역거리m": f"{dist:.0f}" if dist is not None else "",
+            result = evaluate(row.get("지역", ""), heavy.get("역", ""), dist, climb, allowed, year, self.rules,
+                              light["역"] if light else "", float(light["거리m"]) if light else None)
+            result.update({"가까운역": heavy.get("역", "") or (light["역"] if light else ""),
+                           "역거리m": f"{dist:.0f}" if dist is not None else (str(light["거리m"]) if light else ""),
                            "역보다높이m": f"{climb:.0f}" if climb is not None else ""})
             out.append(result)
         return out
