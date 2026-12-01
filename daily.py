@@ -134,6 +134,8 @@ def main() -> int:
         steps.append(run_step("빌라 상세 분석", ["-m", "naver_land.villa_detail", "--limit", "800"]))
         # 토지이용계획(브이월드 공식, 하루 한도 없음): 정비구역·건축허가제한 등 지정이 있으면 재개발닷컴 조회 1순위
         steps.append(run_step("빌라 토지이용계획", ["-m", "naver_land.landuse", "--limit", "3000"]))
+        # 구역 감시(2026-12-02 알파 요청): 탈락·재개발닷컴 밖·공식 지도 밖 매물이 새로 지정되는지 — 서울시 공식 지도는 30일마다 새로 받음
+        steps.append(run_step("구역 감시", ["-m", "naver_land.zone_watch", "--limit", "300"]))
         # 재개발닷컴은 2026-12-01 봇 검사를 띄웠다 → 하루 공용 한도 300회(경매가 쓰고 남은 만큼)·4~8초 간격,
         # 검사 화면이 보이면 그 실행 중단(우회 금지). 순서: 설명에 재개발 키워드 → 매력도 순(naver_land.villa_priority)
         steps.append(run_step("빌라 재개발닷컴 확인", ["-m", "naver_land.villa_jaegebal", "--limit", "300"]))

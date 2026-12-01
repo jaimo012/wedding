@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -212,6 +213,26 @@ def apply_villa_state(
     return gone_today
 
 
+REVIVED_PATH = PROJECT_ROOT / "data" / "watch" / "revived.json"
+
+
+def load_revived(path: Path = REVIVED_PATH) -> dict[str, Any]:
+    """구역 감시(naver_land.zone_watch)가 찾은 '공식 지도 밖인데 토지이용계획에 재개발 지정이 새로 생긴' 매물."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def apply_revived(row: dict[str, Any], revived: dict[str, Any]) -> dict[str, Any]:
+    """공식 지도가 '밖'이어도 토지이용계획에 재개발 지정이 있으면 '안'으로 살린다(하나라도 안이면 살림 — 2026-12-01 알파 규칙)."""
+    entry = revived.get(str(row.get("매물번호") or ""))
+    if not entry or row.get("구역판정") not in (VERDICT_OUTSIDE, VERDICT_EARLY_SAME_DONG):
+        return {}
+    return {"구역판정": VERDICT_INSIDE, "구역명": "", "구역유형": "토지이용계획(브이월드)",
+            "구역단계": " · ".join(entry.get("지정") or []) + f" (감시 {entry.get('확인일', '')})", "경계거리m": ""}
+
+
 def tag_file(
     input_path: Path,
     judge: ZoneJudge,
@@ -229,10 +250,12 @@ def tag_file(
     out_fields = [c for c in STATE_COLUMNS] + fieldnames + [c for c in ZONE_COLUMNS if c not in fieldnames]
     counts: dict[str, Any] = {}
     tagged: list[dict[str, Any]] = []
+    revived = load_revived()
     for row in rows:
         fields = apply_early_zones(judge_row(judge, row), row.get("동", ""), early_by_dong)
         # 브이월드(국토부) 정비예정구역·정비구역: 서울 공식 지도에 없는 아주 초기 구역·경기도를 지도로 '안' 판정
         row.update(apply_vworld(fields, row))
+        row.update(apply_revived(row, revived))
         if row["구역판정"] in (VERDICT_INSIDE, VERDICT_NEAR):
             row["단계구분"], row["매수주의"] = classify_stage(row.get("구역유형", ""), row.get("구역단계", ""))
         elif row["구역판정"] == VERDICT_EARLY_SAME_DONG:
