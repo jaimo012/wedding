@@ -31,6 +31,7 @@ class MapZoner:
                  landuse: LandUseClient | None = None) -> None:
         self.geocoder = geocoder if geocoder is not None else KakaoGeocoder()
         self.landuse = landuse if landuse is not None else LandUseClient()
+        self._early: Any = None
         self._judge = judge
         self.warned = False
         self.inside = 0
@@ -87,6 +88,15 @@ class MapZoner:
         entries = self.landuse.fetch(pnu)
         found = signals(entries) + [f"{w}(존치구역일 수 있음)" for w in weak_signals(entries)]
         return " · ".join(found) if entries is not None and found else ("재개발 관련 지정 없음" if entries is not None else "")
+
+    def early_text(self, row: dict[str, Any]) -> str:
+        """발표 후보지·예정구역 목록(data/early) 근처면 한 줄, 아니면 빈 문자열."""
+        if self._early is None:
+            from naver_land.early_list import EarlyList
+
+            self._early = EarlyList.load(self.geocoder)
+        point = self.geocoder.geocode(str(row.get("주소") or ""))
+        return self._early.signal(point["lat"], point["lng"]) if point else ""
 
     def save(self) -> None:
         self.geocoder.save()

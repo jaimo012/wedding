@@ -71,6 +71,17 @@ from naver_land.landuse import pnu_of, weak_signals  # noqa: E402
 from naver_land.landuse import signals as landuse_signals  # noqa: E402
 
 
+def early_list_for_site() -> Any:
+    """발표 후보지·예정구역 목록(data/early). 목록이 없으면 None. 좌표는 카카오 캐시를 쓴다."""
+    from naver_land.early_list import EarlyList
+    from naver_land.kakao import KakaoGeocoder
+
+    geocoder = KakaoGeocoder()
+    early = EarlyList.load(geocoder)
+    geocoder.save()
+    return early if early.sites else None
+
+
 def villa_item(row: dict[str, str]) -> dict[str, Any]:
     """매매 후보 1건 → 공개용 항목."""
     return {
@@ -265,6 +276,7 @@ def auction_item(row: dict[str, str]) -> dict[str, Any]:
         "zone": "밖" if row.get("구역판정") == "초기구역 같은 동" else row.get("구역판정", ""),
         "zoneSource": row.get("구역근거") or ("재개발닷컴 지번 확인" if row.get("구역판정") in ("안", "밖", "초기구역 같은 동") else ""),
         "zoneWait": row.get("구역단계", "") if row.get("구역판정") == "재개발닷컴 확인" else "",
+        "earlyNear": row.get("발표후보지", ""),
         "landUse": ({"signals": [] if row.get("토지이용계획") == "재개발 관련 지정 없음"
                                  else [s for s in row.get("토지이용계획", "").split(" · ") if s], "weak": []}
                     if row.get("토지이용계획") else None),
@@ -287,12 +299,15 @@ def main() -> int:
     jaegebal = load_json(VILLA_JAEGEBAL)
     roadview_notes = load_json(PROJECT_ROOT / "data" / "roadview" / "notes.json")
     landuse = load_json(LANDUSE_CACHE)
+    early = early_list_for_site()
     villa = []
     for row in read_csv(VILLA_CANDIDATES):
         item = villa_item(row)
         item["detail"] = villa_detail(details, row.get("매물번호", ""))
         apply_jaegebal(item, jaegebal.get(str(row.get("매물번호", ""))))
         entries = (landuse.get(pnu_of(details.get(str(row.get("매물번호", ""))))) or {}).get("지정")
+        if early:
+            item["earlyNear"] = early.signal(row.get("위도"), row.get("경도"))
         if entries is not None:  # 브이월드 토지이용계획: 재개발 관련 지정(공식) — 조회한 필지만
             item["landUse"] = {"signals": landuse_signals(entries), "weak": weak_signals(entries)}
         rv = roadview_notes.get(str(row.get("매물번호", "")))

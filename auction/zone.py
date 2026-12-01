@@ -26,7 +26,7 @@ from naver_land.zone_tag import (
     STAGE_EARLY, VERDICT_CHECK_SITE, VERDICT_EARLY_SAME_DONG, VERDICT_INSIDE, VERDICT_OUTSIDE, classify_stage, load_early_zones,
 )
 
-AUCTION_ZONE_COLUMNS = ("지번", "구역판정", "구역명", "구역유형", "구역단계", "단계구분", "매수주의", "재개발닷컴링크", "구역근거", "토지이용계획")
+AUCTION_ZONE_COLUMNS = ("지번", "구역판정", "구역명", "구역유형", "구역단계", "단계구분", "매수주의", "재개발닷컴링크", "구역근거", "토지이용계획", "발표후보지")
 NO_SIGNAL = "재개발 관련 지정 없음"
 SOURCE_JAEGEBAL = "재개발닷컴 지번 확인"
 
@@ -59,7 +59,7 @@ def lookup_order(row: dict[str, Any]) -> tuple[int, int, str]:
     """특수태그 없는 물건 먼저(0), 임차인 태그 물건 뒤(1).
     같은 묶음 안에서는 토지이용계획에 재개발 관련 지정이 있는 물건 먼저, 그다음 매각기일 빠른 순."""
     landuse = str(row.get("토지이용계획") or "")
-    has_signal = bool(landuse) and landuse != NO_SIGNAL
+    has_signal = (bool(landuse) and landuse != NO_SIGNAL) or bool(row.get("발표후보지"))
     return (1 if row.get("1차판정") == "권리확인" else 0, 0 if has_signal else 1, str(row.get("매각기일") or "9999"))
 
 
@@ -84,9 +84,12 @@ def tag_auction_rows(
     targets = [r for r in rows if r.get("1차판정") != "탈락" and f"a:{r.get('사건키')}" not in dropped]
     rest: list[dict[str, Any]] = []
     landuse_text = getattr(map_zoner, "landuse_text", None)
+    early_text = getattr(map_zoner, "early_text", None)
     for row in targets:
         if landuse_text:
             row["토지이용계획"] = landuse_text(row)  # 공식 필지 지정(브이월드) — 표시·조회 순서용
+        if early_text:
+            row["발표후보지"] = early_text(row)  # 서울 신통 후보지·경기 예정구역 발표 목록 근처
         fields = map_zoner.inside_fields(row)
         if fields:
             row.update(fields)

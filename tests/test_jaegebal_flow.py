@@ -130,3 +130,21 @@ class VillaOrderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LotRecheckTest(unittest.TestCase):
+    def test_saved_result_expires_after_30_days(self):
+        from datetime import timedelta
+
+        from naver_land.jaegebal_lookup import LOT_RECHECK_DAYS, JaegebalLookup, _fresh
+
+        today = date.today()
+        self.assertTrue(_fresh(today.isoformat(), LOT_RECHECK_DAYS))
+        self.assertFalse(_fresh((today - timedelta(days=31)).isoformat(), LOT_RECHECK_DAYS))
+        self.assertFalse(_fresh("", LOT_RECHECK_DAYS))
+        with tempfile.TemporaryDirectory() as folder:
+            lookup = JaegebalLookup(None, cache_path=Path(folder) / "c.json")  # 접속 못 하는 조회기(한도 소진과 같음)
+            old = {"판정": "밖", "구역번호": "", "주소번호": "1", "구역이름": "", "확인일": (today - timedelta(days=40)).isoformat()}
+            lookup.cache["지번"]["대조동 220-26"] = old
+            self.assertEqual(lookup.search("대조동 220-26")["판정"], "밖")  # 다시 못 보면 옛 결과를 쓴다
+            self.assertEqual(lookup.search("대조동 220-26", network=False)["판정"], "밖")

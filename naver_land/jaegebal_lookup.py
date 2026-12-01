@@ -87,6 +87,16 @@ def parse_zone_title(title: str) -> dict[str, str]:
     return {"이름": name, "유형": kind}
 
 
+LOT_RECHECK_DAYS = 30
+
+
+def _fresh(checked: str, days: int) -> bool:
+    try:
+        return (date.today() - date.fromisoformat(checked)).days < days
+    except ValueError:
+        return False
+
+
 class JaegebalLookup:
     """화면 검색창으로 지번을 조회한다. 같은 지번·구역은 캐시."""
 
@@ -141,11 +151,15 @@ class JaegebalLookup:
         if not key:
             return {"판정": VERDICT_UNKNOWN, "구역번호": "", "주소번호": "", "구역이름": "", "지번": ""}
         cached = self.cache["지번"].get(key)
-        if cached:
+        # 저장 결과는 LOT_RECHECK_DAYS 동안 쓴다. 넘으면 다시 본다 — 새 후보지 발표(예: 2026-11-13 대조동 212 일대)를
+        # 재개발닷컴이 늦게 반영할 수 있어서. 다시 못 보면(차례 아님·막힘·한도) 옛 결과를 그대로 쓴다.
+        if cached and (not network or _fresh(cached.get("확인일", ""), LOT_RECHECK_DAYS)):
             return {**cached, "지번": key}
         if not network:
             return {"판정": VERDICT_UNKNOWN, "구역번호": "", "주소번호": "", "구역이름": "", "지번": key, "오류": "조회 미룸"}
         if not self._spend():
+            if cached:
+                return {**cached, "지번": key}
             reason = "봇 검사로 중단" if self.blocked else "하루 한도 소진"
             return {"판정": VERDICT_UNKNOWN, "구역번호": "", "주소번호": "", "구역이름": "", "지번": key, "오류": reason}
         self._pause()

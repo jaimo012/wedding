@@ -42,7 +42,8 @@ def load_json(path: Path) -> dict[str, Any]:
 
 
 def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], done: dict[str, Any], today: date,
-                 limit: int, dropped: set[str] | None = None, landuse: dict[str, Any] | None = None) -> list[tuple[str, str]]:
+                 limit: int, dropped: set[str] | None = None, landuse: dict[str, Any] | None = None,
+                 extra_signals: dict[str, list[str]] | None = None) -> list[tuple[str, str]]:
     """(매물번호, 지번) 목록. 깔때기: 상세 통과·확인이고 지번이 있고 내 판단 탈락이 아닌 것만.
     공공 지도(서울시 공식 지도·국토부 지도)가 '안'이면 묻지 않는다(2026-12-01 알파 결정 — 서울·경기 모두).
     순서: 설명에 재개발 관련 말이 있는 매물 → 매력도 점수 높은 순(naver_land.villa_priority)."""
@@ -65,10 +66,24 @@ def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], done: dict
                     continue
             except ValueError:
                 pass
-        found = signals(((landuse or {}).get(pnu_of(detail)) or {}).get("지정"))
+        found = signals(((landuse or {}).get(pnu_of(detail)) or {}).get("지정")) + (extra_signals or {}).get(no, [])
         todo.append((priority_key(row, detail, found), no, jibun))
     todo.sort()
     return [(no, jibun) for _, no, jibun in todo[:limit]]
+
+
+def early_signals(rows: list[dict[str, str]]) -> dict[str, list[str]]:
+    """발표 후보지·예정구역 목록(data/early) 근처 매물 → {매물번호: ['신통 재개발 후보지 근처: …']}. 목록이 없으면 빈 사전."""
+    from naver_land.early_list import EarlyList
+    from naver_land.kakao import KakaoGeocoder
+
+    geocoder = KakaoGeocoder()
+    early = EarlyList.load(geocoder)
+    geocoder.save()
+    if not early.sites:
+        return {}
+    found = {str(r.get("매물번호")): [early.signal(r.get("위도"), r.get("경도"))] for r in rows}
+    return {no: sig for no, sig in found.items() if sig[0]}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -92,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     from funnel import user_dropped_ids
 
     landuse = load_json(LANDUSE_CACHE)
-    targets = pick_targets(rows, details, done, today, args.limit, user_dropped_ids(), landuse)
+    early = early_signals(rows)
+    targets = pick_targets(rows, details, done, today, args.limit, user_dropped_ids(), landuse, early)
     log.info("[재개발닷컴 확인] 지번 있는 후보 중 이번에 볼 것 %d건(상한 %d) / 이미 본 것 %d건", len(targets), args.limit, len(done))
     if not targets:
         return 0

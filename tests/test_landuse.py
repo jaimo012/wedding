@@ -68,3 +68,26 @@ class KakaoPnuTest(unittest.TestCase):
                 {"1차판정": "권리확인", "매각기일": "2026-12-02", "토지이용계획": "정비구역"}]
         ordered = sorted(rows, key=lookup_order)
         self.assertEqual([r["매각기일"] for r in ordered], ["2026-12-20", "2026-12-03", "2026-12-02"])
+
+
+class EarlyListTest(unittest.TestCase):
+    def test_near_and_address_formats(self):
+        from naver_land.early_list import EarlyList, site_address
+
+        class FakeGeo:
+            def geocode(self, address):
+                return {"lat": 37.5400, "lng": 127.0860} if "80-55" in address else None
+
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "seoul_candidates.csv").write_text(
+                "구분,선정일,자치구,동,대표지번,구역이름,면적㎡,출처URL,비고\n"
+                "신통 재개발 후보지,2026-11-13,광진구,구의동,80-55,구의동 80-55 일대,,,\n"
+                "신통 재개발 후보지,2026-11-13,광진구,구의동,,지번 모름,,,\n", encoding="utf-8-sig")
+            early = EarlyList.load(FakeGeo(), Path(folder))
+        self.assertEqual(len(early.sites), 1)
+        self.assertIn("구의동 80-55 일대", early.signal(37.5409, 127.0860))  # 약 100m
+        self.assertEqual(early.signal(37.5500, 127.0860), "")  # 약 1.1km
+        label, name, address, when, stage = site_address({"시": "성남시", "구": "중원구", "동": "상대원동", "대표지번": "3309",
+                                                          "구역이름": "상대원3", "유형": "재개발", "단계": "예정구역", "기준일": "2024-01-01"})
+        self.assertEqual(address, "경기 성남시 중원구 상대원동 3309")
+        self.assertEqual(label, "성남시 재개발")
