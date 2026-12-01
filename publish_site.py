@@ -25,6 +25,7 @@ WEB_DIR = PROJECT_ROOT / "web"
 SITE_DIR = PROJECT_ROOT / "site"
 VILLA_CANDIDATES = PROJECT_ROOT / "data" / "villa" / "candidates_latest.csv"
 VILLA_STATE = PROJECT_ROOT / "data" / "villa" / "state.json"
+VILLA_DETAILS = PROJECT_ROOT / "data" / "villa" / "details.json"
 GONE_KEEP_DAYS = 30
 AUCTION_DIR = PROJECT_ROOT / "data" / "auction"
 WEB_FILES = ("index.html", "style.css", "app.js")
@@ -99,6 +100,31 @@ def villa_item(row: dict[str, str]) -> dict[str, Any]:
         "priceHistory": parse_price_history(row.get("가격이력", "")),
         "lastSeen": row.get("마지막확인", "") or str(row.get("수집시각", ""))[:10],
     }
+
+
+DETAIL_FIELDS = {  # details.json(한글 칸) → 사이트 칸
+    "상세판정": "status", "탈락사유": "drops", "확인할것": "checks", "지번": "jibun", "사용승인연도": "builtYear",
+    "구조": "structure", "주용도": "purpose", "세대수": "households", "지상층수": "floors", "엘리베이터": "elevators",
+    "주차대수": "parkingCount", "주차가능": "parking", "방": "rooms", "욕실": "baths", "역도보분": "subwayMin",
+    "입주": "moveIn", "입주협의": "moveInTalk", "대지지분㎡": "landShareSqm", "설명": "description", "한줄특징": "headline",
+    "받은날": "fetched",
+}
+
+
+def villa_detail(details: dict[str, Any], article_no: str) -> dict[str, Any] | None:
+    """매물 상세 분석 요약(없으면 None — 아직 상세를 못 받은 매물)."""
+    entry = details.get(str(article_no))
+    if not entry:
+        return None
+    return {site_key: entry.get(key) for key, site_key in DETAIL_FIELDS.items() if entry.get(key) not in (None, "", [])}
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    """JSON 파일을 읽는다. 없거나 깨졌으면 빈 사전."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
 
 
 def parse_price_history(text: str) -> list[list[Any]]:
@@ -177,6 +203,14 @@ def auction_item(row: dict[str, str]) -> dict[str, Any]:
         "verdict": row.get("1차판정", ""),
         "reason": row.get("판정사유", ""),
         "early": row.get("같은동 초기구역", ""),
+        "jibun": row.get("지번", ""),
+        "jaegebalLink": safe_link(row.get("재개발닷컴링크", "")),
+        "zone": row.get("구역판정", ""),
+        "zoneName": row.get("구역명", ""),
+        "zoneType": row.get("구역유형", ""),
+        "zoneStage": row.get("구역단계", ""),
+        "stageClass": row.get("단계구분", ""),
+        "buyWarning": row.get("매수주의", ""),
     }
 
 
@@ -187,7 +221,12 @@ def main() -> int:
     if missing:
         print(f"[실패] web/ 화면 파일 없음: {missing}")
         return 1
-    villa = [villa_item(r) for r in read_csv(VILLA_CANDIDATES)]
+    details = load_json(VILLA_DETAILS)
+    villa = []
+    for row in read_csv(VILLA_CANDIDATES):
+        item = villa_item(row)
+        item["detail"] = villa_detail(details, row.get("매물번호", ""))
+        villa.append(item)
     auction = [auction_item(r) for r in read_csv(latest_auction_candidates())]
     live_ids = {item["id"] for item in villa}
     gone = [g for g in gone_villa_items(VILLA_STATE, date.today()) if g["id"] not in live_ids]
@@ -203,7 +242,8 @@ def main() -> int:
         shutil.copyfile(WEB_DIR / name, SITE_DIR / name)
     (SITE_DIR / "data.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (SITE_DIR / ".nojekyll").write_text("", encoding="utf-8")
-    print(f"[사이트] {SITE_DIR} — 매매 {len(villa)}건, 경매 {len(auction)}건, 최근 내려간 매매 {len(gone)}건")
+    analyzed = sum(1 for item in villa if item["detail"])
+    print(f"[사이트] {SITE_DIR} — 매매 {len(villa)}건(상세 분석 {analyzed}건), 경매 {len(auction)}건, 최근 내려간 매매 {len(gone)}건")
     return 0
 
 

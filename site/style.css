@@ -172,7 +172,9 @@ tr.clickable:hover td { background: var(--accent-soft); }
 td.links { display: table-cell; }
 td.links a { margin-right: 4px; }
 .stat.alert { background: rgba(229,72,77,.35); border-color: rgba(255,180,180,.6); }
-.filter-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sync-state { font-size: 12px; color: var(--mute); }
+.note.others { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
 /* 상세 패널 — 큰 화면은 오른쪽, 휴대폰은 아래에서 올라온다 */
 dialog.detail {
@@ -198,6 +200,8 @@ dialog.detail::backdrop { background: rgba(10,14,30,.45); }
 .kv { display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; margin: 0; font-size: 14px; }
 .kv dt { color: var(--mute); }
 .kv dd { margin: 0; word-break: keep-all; }
+.kv dd .desc { white-space: pre-wrap; font-size: 13px; color: var(--ink); background: var(--bg); border-radius: 8px; padding: 8px; }
+.detail-section > .note { margin-bottom: 8px; }
 .history { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
 .history .down { color: var(--good); font-weight: 700; }
 .history .up { color: var(--bad); font-weight: 700; }

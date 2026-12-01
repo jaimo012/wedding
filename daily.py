@@ -115,6 +115,8 @@ def main() -> int:
     if not args.skip_villa:
         steps.append(run_step("네이버 빌라 수집", ["-m", "naver_land.villa"]))
         steps.append(run_step("빌라 구역 판정", ["-m", "naver_land.zone_tag", "--track-state"]))
+        # 상세 분석: 신규·변동 먼저, 하루 상한 안에서 아직 못 본 후보를 채운다
+        steps.append(run_step("빌라 상세 분석", ["-m", "naver_land.villa_detail", "--limit", "1200"]))
         villa_candidates = read_csv(PROJECT_ROOT / "data" / "villa" / "candidates_latest.csv")
     auction_candidates: list[dict[str, str]] = []
     if not args.skip_auction:

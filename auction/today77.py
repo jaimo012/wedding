@@ -50,6 +50,7 @@ COLUMNS = (
     "신규", "변동", "수집일", "지역", "매각기일", "법원", "사건번호", "물건번호", "주소", "동", "특수태그",
     "토지평", "건물평", "건물㎡", "감정가", "최저가", "상태", "유찰횟수", "최저가율%", "층표시", "층",
     "1차판정", "판정사유", "같은동 초기구역", "처음본날", "사건키",
+    "지번", "구역판정", "구역명", "구역유형", "구역단계", "단계구분", "매수주의", "재개발닷컴링크",
 )
 
 _ROWS_JS = """() => Array.from(document.querySelectorAll('tr'))
@@ -200,6 +201,12 @@ def main(argv: list[str] | None = None) -> int:
     early_by_dong = load_early_zones()
     for row in rows:
         row["같은동 초기구역"] = " / ".join(early_by_dong.get(row["동"], []))
+    try:
+        from auction.zone import tag_auction_rows
+
+        tag_auction_rows(rows)  # 재개발닷컴 지번 검색으로 구역 안/밖·단계
+    except Exception as error:  # noqa: BLE001 — 구역 판정 실패가 수집 결과 저장을 막지 않게
+        log.error("경매 구역 판정 실패 — 같은 동 초기 구역까지만 남긴다: %s", error)
     all_path, candidates_path = write_outputs(rows, today.strftime("%Y%m%d"))
     counts: dict[str, int] = {}
     for row in rows:

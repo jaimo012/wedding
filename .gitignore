@@ -21,3 +21,7 @@ notes/
 
 # 그래프·도구 산출물
 graphify-out/
+
+# 앱스 스크립트: 비밀 문구·프로젝트 연결 정보는 로컬에만
+gas/**/Secret.gs
+gas/**/.clasp.json

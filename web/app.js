@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const STORE = { fav: "wd.fav.v1", hidden: "wd.hidden.v1", notes: "wd.notes.v1", ui: "wd.ui.v1", review: "wd.review.v1" };
+  const STORE = { fav: "wd.fav.v1", hidden: "wd.hidden.v1", notes: "wd.notes.v1", ui: "wd.ui.v1", review: "wd.review.v1", sync: "wd.sync.v1" };
   const ZONE_ORDER = ["안", "경계", "초기구역 같은 동", "재개발닷컴 확인", "밖"];
   const VERDICT_ORDER = ["통과", "권리확인", "보류"];
   const DECISIONS = ["미정", "검토", "탈락"];
@@ -37,9 +37,10 @@
   }
   const defaults = { tab: "villa", q: "", regions: [], zoneNames: [], zones: [], verdicts: [], reviews: [], priceMin: "", priceMax: "",
     areaMin: "", areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false,
-    showHidden: false, sort: "smart", view: "card" };
+    showHidden: false, showPending: false, details: [], sort: "smart", view: "card" };
   const ui = Object.assign({}, defaults, load(STORE.ui, {}));
-  for (const key of ["regions", "zoneNames", "zones", "verdicts", "reviews"]) ui[key] = Array.isArray(ui[key]) ? [...ui[key]] : [];
+  for (const key of ["regions", "zoneNames", "zones", "verdicts", "reviews", "details"]) ui[key] = Array.isArray(ui[key]) ? [...ui[key]] : [];
+  const DETAIL_ORDER = ["통과", "확인", "탈락", "분석 전"];
   let data = { villa: [], auction: [], gone: [], today: "", updated: "" };
 
   /* ---------- 도우미 ---------- */
@@ -79,6 +80,9 @@
   const shortRegion = (region) => String(region || "").replace(/^(서울시|서울특별시|경기도)\s*/, "");
   const decisionOf = (item) => review[item.id]?.state || "미정";
   const isDropped = (item) => decisionOf(item) === "탈락";
+  // 상세 분석: 매매 = 네이버 상세(엘베·연식·입주·세입자·대출 막힘), 경매 = 문서 분석(준비 중 — item.analysis).
+  const analysisOf = (item) => (item.kind === "villa" ? item.detail : item.analysis) || null;
+  const detailStatusOf = (item) => analysisOf(item)?.status || "분석 전";
 
   /* ---------- 가격 이력 ---------- */
   function priceDelta(item) {
@@ -107,16 +111,21 @@
       if (lot) return `${lot[1]} ${lot[2]}`;
       return text.split(",")[0].replace(/^(서울특별시|서울시|경기도)\s+(\S+[시군]\s+)?\S+[구시군]\s+/, "").trim();
     }
-    return item.dong || ""; // 매매는 네이버가 지번을 가려서 동까지만 안다
+    // 매매: 상세에서 지번을 얻었으면 지번, 아니면 동까지만(네이버가 지번을 가린 매물)
+    return item.detail?.jibun || item.dong || "";
   }
   function jaegebalLink(item, label = "재개발닷컴") {
+    // 지번 검색으로 이미 찾은 페이지가 있으면 그 필지 페이지로 바로 간다
+    const direct = safeUrl(item.jaegebalLink);
+    if (direct) return el("a", { href: direct, target: "_blank", rel: "noopener", text: label, title: "재개발닷컴 이 필지 페이지" });
     const term = jaegebalTerm(item);
     return el("a", {
       href: JAEGEBAL_HOME, target: "_blank", rel: "noopener", text: label,
       title: term ? `'${term}' 을 복사하고 재개발닷컴을 열어` : "재개발닷컴 열기",
       onclick: () => {
         if (!term) return;
-        const done = () => toast(`'${term}' 복사했어 — 재개발닷컴 검색창에 붙여 넣어${item.kind === "villa" ? " (매매는 지번이 가려져 동까지만)" : ""}`);
+        const dongOnly = item.kind === "villa" && !item.detail?.jibun;
+        const done = () => toast(`'${term}' 복사했어 — 재개발닷컴 검색창에 붙여 넣어${dongOnly ? " (지번이 가려진 매물이라 동까지만)" : ""}`);
         if (navigator.clipboard) navigator.clipboard.writeText(term).then(done, () => toast(`재개발닷컴에서 '${term}' 검색해`));
         else toast(`재개발닷컴에서 '${term}' 검색해`);
       },
@@ -171,6 +180,13 @@
     const decision = decisionOf(item);
     if (decision === "탈락" && !ui.showHidden && ui.tab !== "fav" && !ui.reviews.includes("탈락")) return false;
     if (ui.reviews.length && !ui.reviews.includes(decision)) return false;
+    // 기본은 '상세 분석이 끝난 것'만. 분석 전·상세 탈락은 스위치나 칩으로 고를 때만 보인다(관심 탭은 다 보인다).
+    const status = detailStatusOf(item);
+    if (ui.tab !== "fav" && !item.gone) {
+      if (status === "분석 전" && !ui.showPending && !ui.details.includes("분석 전")) return false;
+      if (status === "탈락" && !ui.details.includes("탈락")) return false;
+    }
+    if (ui.details.length && !ui.details.includes(status)) return false;
     const q = ui.q.trim().toLowerCase();
     if (q) {
       const hay = [item.region, item.dong, item.title, item.zoneName, item.early, item.caseNo, item.court, item.feature,
@@ -201,12 +217,12 @@
   function smartRank(item) {
     const fresh = item.isNew || item.change ? 0 : 1;
     const stage = STAGE_RANK[item.stageClass || ""] ?? 1;
+    const detailRank = { "통과": 0, "확인": 1, "분석 전": 2, "탈락": 3 }[detailStatusOf(item)] ?? 2;
+    const zone = ZONE_ORDER.indexOf(item.zone), verdict = VERDICT_ORDER.indexOf(item.verdict);
     if (item.kind === "villa") {
-      const zone = ZONE_ORDER.indexOf(item.zone), verdict = VERDICT_ORDER.indexOf(item.verdict);
-      return [item.gone ? 1 : 0, fresh, stage, zone < 0 ? 9 : zone, verdict < 0 ? 9 : verdict];
+      return [item.gone ? 1 : 0, fresh, stage, zone < 0 ? 9 : zone, detailRank, verdict < 0 ? 9 : verdict];
     }
-    const verdict = VERDICT_ORDER.indexOf(item.verdict);
-    return [0, fresh, item.early ? 0 : 1, 2, verdict < 0 ? 9 : verdict];
+    return [0, fresh, item.zone ? stage : (item.early ? 0 : 1), zone < 0 ? 9 : zone, detailRank, verdict < 0 ? 9 : verdict];
   }
   function sortItems(items) {
     const by = {
@@ -243,11 +259,13 @@
     buildChips($("#verdictChips"), verdicts, ui.verdicts, (v) => { toggleIn(ui.verdicts, v); refresh(); });
     const decisions = countBy(items, decisionOf);
     buildChips($("#reviewChips"), DECISIONS.map((d) => [d, decisions.get(d) || 0]), ui.reviews, (v) => { toggleIn(ui.reviews, v); refresh(); });
+    const statuses = countBy(items, detailStatusOf);
+    buildChips($("#detailChips"), DETAIL_ORDER.map((d) => [d, statuses.get(d) || 0]), ui.details, (v) => { toggleIn(ui.details, v); refresh(); });
     renderZonePicker();
     renderQuick(items);
-    const active = ui.regions.length + ui.zoneNames.length + ui.zones.length + ui.verdicts.length + ui.reviews.length +
+    const active = ui.regions.length + ui.zoneNames.length + ui.zones.length + ui.verdicts.length + ui.reviews.length + ui.details.length +
       ["priceMin", "priceMax", "areaMin", "areaMax", "ddayMax", "priceBand", "areaBand"].filter((k) => ui[k] !== "").length +
-      ["onlyNew", "hideFirst", "onlyEarly", "showHidden"].filter((k) => ui[k]).length;
+      ["onlyNew", "hideFirst", "onlyEarly", "showHidden", "showPending"].filter((k) => ui[k]).length;
     $("#filterBadge").hidden = active === 0;
     $("#filterBadge").textContent = active;
   }
@@ -323,6 +341,7 @@
     Object.assign(entry, { at: todayText(), title: item.title, kind: item.kind });
     if (!entry.state && !(entry.reasons || []).length) delete review[item.id]; else review[item.id] = entry;
     save(STORE.review, review);
+    queueSync(item.id);
     toast(entry.state === "탈락" ? "탈락으로 뺐어 — 필터 '탈락한 것도 보기'로 다시 볼 수 있어" : entry.state === "검토" ? "검토할 것으로 표시했어" : "판단을 지웠어");
   }
   function toggleReason(item, reason) {
@@ -332,24 +351,100 @@
     Object.assign(entry, { at: todayText(), title: item.title, kind: item.kind });
     if (!entry.state && !entry.reasons.length) delete review[item.id]; else review[item.id] = entry;
     save(STORE.review, review);
+    queueSync(item.id);
   }
   function decisionBadge(item) {
     const state = decisionOf(item);
     if (state === "미정") return null;
     return el("span", { class: `badge ${state === "탈락" ? "bad" : "pick"}`, text: state === "탈락" ? "내 판단: 탈락" : "내 판단: 검토" });
   }
+  function feedbackRow(id) {
+    const item = findItem(id) || {}, entry = review[id] || {};
+    return {
+      id, kind: item.kind || entry.kind || "", title: item.detail?.jibun || item.title || entry.title || "", region: item.region || "",
+      price: item.priceManwon ?? null, areaSqm: item.areaSqm ?? null, floor: item.floor || item.floorNo || "",
+      zone: item.zone || "", zoneName: item.zoneName || "", stageClass: item.stageClass || "", early: item.early || "",
+      autoVerdict: [item.verdict, analysisOf(item)?.status ? `상세 ${analysisOf(item).status}` : ""].filter(Boolean).join(" / "),
+      decision: entry.state || "", reasons: entry.reasons || [], note: notes[id] || "",
+      at: entry.at || todayText(), link: item.link || "", stillListed: Boolean(item.id) && !item.gone,
+    };
+  }
+
+  /* ---------- 구글 시트 동기화(내 판단·이유·의견) ---------- */
+  // 웹 앱 주소는 공개돼도 된다 — 비밀 문구가 맞아야 쓰고 읽는다. 비밀 문구는 각자 브라우저에만 저장한다.
+  const FEEDBACK_URL = "";
+  const sync = load(STORE.sync, { who: "", secret: "", pending: [] });
+  let others = {}; // 매물ID → [{who, decision, reasons, note, at}]
+  const syncReady = () => Boolean(FEEDBACK_URL && sync.who && sync.secret);
+  async function callSheet(body) {
+    const response = await fetch(FEEDBACK_URL, { method: "POST", body: JSON.stringify({ secret: sync.secret, ...body }) });
+    const result = await response.json();
+    if (!result.ok) throw new Error(result.error || "실패");
+    return result;
+  }
+  function queueSync(id) {
+    if (!FEEDBACK_URL) return;
+    if (!sync.pending.includes(id)) sync.pending.push(id);
+    save(STORE.sync, sync);
+    if (!syncReady()) return;
+    clearTimeout(queueSync.timer);
+    queueSync.timer = setTimeout(flushSync, 1200);
+  }
+  async function flushSync() {
+    if (!syncReady() || !sync.pending.length) return;
+    const ids = [...sync.pending];
+    try {
+      await callSheet({ action: "save", who: sync.who, rows: ids.map(feedbackRow) });
+      sync.pending = sync.pending.filter((id) => !ids.includes(id));
+      save(STORE.sync, sync);
+      $("#syncState").textContent = `시트 저장됨 · ${sync.who}`;
+    } catch (error) {
+      $("#syncState").textContent = "시트 저장 실패 — 다음에 다시 보낼게";
+    }
+  }
+  async function loadOthers() {
+    if (!syncReady()) return;
+    try {
+      const { rows } = await callSheet({ action: "list" });
+      others = {};
+      for (const row of rows || []) if (row.who !== sync.who) (others[row.id] = others[row.id] || []).push(row);
+      $("#syncState").textContent = `시트 연결됨 · ${sync.who}`;
+      refresh();
+    } catch (error) {
+      $("#syncState").textContent = "시트 연결 실패 — 비밀 문구를 확인해";
+    }
+  }
+  async function setupSync() {
+    if (!FEEDBACK_URL) { toast("시트 주소가 아직 없어 — Chatty 가 배포하면 켜져"); return; }
+    const who = prompt("이 브라우저를 쓰는 사람 이름 (예: 알파, 유진)", sync.who || "");
+    if (who === null) return;
+    const secret = prompt("비밀 문구 (Chatty 가 알려 준 것)", "");
+    if (secret === null) return;
+    Object.assign(sync, { who: who.trim().slice(0, 20), secret: secret.trim() });
+    // 지금까지 이 브라우저에 남긴 판단·의견을 한 번에 올린다
+    sync.pending = [...new Set([...sync.pending, ...Object.keys(review), ...Object.keys(notes)])];
+    save(STORE.sync, sync);
+    try {
+      await callSheet({ action: "list" });
+      toast(`시트 연결됐어 — ${sync.who} 이름으로 저장할게`);
+      await flushSync();
+      await loadOthers();
+    } catch (error) {
+      toast("연결 실패 — 비밀 문구를 다시 확인해");
+      $("#syncState").textContent = "시트 연결 실패";
+    }
+  }
+  function othersLine(item) {
+    const list = others[item.id];
+    if (!list || !list.length) return null;
+    return el("div", { class: "note others" }, list.map((o, i) => [i ? " · " : "",
+      el("b", { text: `${o.who}: ${o.decision || "의견"}` }),
+      (o.reasons || []).length ? ` (${o.reasons.join(", ")})` : "", o.note ? ` — ${o.note}` : ""]));
+  }
+
   function exportFeedback() {
     const ids = new Set([...Object.keys(review), ...Object.keys(notes)]);
-    const rows = [...ids].map((id) => {
-      const item = findItem(id) || {}, entry = review[id] || {};
-      return {
-        id, kind: item.kind || entry.kind || "", title: item.title || entry.title || "", region: item.region || "",
-        price: item.priceManwon ?? null, areaSqm: item.areaSqm ?? null, floor: item.floor || item.floorNo || "",
-        zone: item.zone || "", zoneName: item.zoneName || "", stageClass: item.stageClass || "", early: item.early || "",
-        autoVerdict: item.verdict || "", decision: entry.state || "", reasons: entry.reasons || [], note: notes[id] || "",
-        at: entry.at || "", link: item.link || "", stillListed: Boolean(item.id) && !item.gone,
-      };
-    });
+    const rows = [...ids].map(feedbackRow);
     if (!rows.length) { toast("아직 남긴 판단·의견이 없어"); return; }
     const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), count: rows.length, feedback: rows }, null, 1)], { type: "application/json" });
     const link = el("a", { href: URL.createObjectURL(blob), download: `wedding_feedback_${data.today || todayText()}.json` });
@@ -359,8 +454,13 @@
   }
 
   /* ---------- 카드 ---------- */
+  function analysisBadge(item) {
+    const status = detailStatusOf(item);
+    const cls = { "통과": "good", "확인": "warn", "탈락": "bad" }[status] ?? "";
+    return el("span", { class: `badge ${cls}`, title: "상세 분석 판정", text: status === "분석 전" ? "분석 전" : `상세 ${status}` });
+  }
   function zoneBadge(item) {
-    if (item.kind === "auction") return item.early ? el("span", { class: "badge warn", text: "초기 구역 같은 동" }) : null;
+    if (item.kind === "auction" && !item.zone) return item.early ? el("span", { class: "badge warn", text: "초기 구역 같은 동" }) : null;
     const cls = { "안": "good", "경계": "warn", "초기구역 같은 동": "warn", "재개발닷컴 확인": "", "밖": "bad" }[item.zone] ?? "";
     return item.zone ? el("span", { class: `badge ${cls}`, text: `구역 ${item.zone}` }) : null;
   }
@@ -375,13 +475,13 @@
       return [el("span", { class: "badge", text: "경매" }), item.isNew ? el("span", { class: "badge new", text: "NEW" }) : null,
         item.change ? el("span", { class: "badge change", text: item.change }) : null,
         left === null ? null : el("span", { class: `badge ${left <= 14 ? "bad" : ""}`, text: left >= 0 ? `D-${left}` : "지남" }),
-        verdictBadge(item), zoneBadge(item), decisionBadge(item)];
+        analysisBadge(item), verdictBadge(item), zoneBadge(item), stageBadge(item), decisionBadge(item)];
     }
     return [el("span", { class: "badge", text: "매매" }),
       item.gone ? el("span", { class: "badge bad", text: `내려감 ${String(item.gone).slice(5)}` }) : null,
       item.isNew ? el("span", { class: "badge new", text: "NEW" }) : null,
       item.change ? el("span", { class: "badge change", text: item.change }) : null,
-      deltaBadge(item), zoneBadge(item), stageBadge(item), verdictBadge(item), decisionBadge(item)];
+      deltaBadge(item), analysisBadge(item), zoneBadge(item), stageBadge(item), decisionBadge(item)];
   }
   function cardActions(item) {
     const state = decisionOf(item);
@@ -413,13 +513,24 @@
       item.early ? el("div", {}, el("b", { text: "같은 동 초기 구역 " }), zoneButtons(item.early)) : null,
     ) : null;
     const stale = staleNote(item);
+    const d = item.detail;
+    const detailFacts = d ? el("div", { class: "facts" },
+      d.builtYear ? el("div", {}, el("span", { text: "준공 " }), `${d.builtYear}년`) : null,
+      d.elevators !== undefined ? el("div", {}, el("span", { text: "엘베 " }), d.elevators ? `${d.elevators}대` : "없음") : null,
+      d.subwayMin ? el("div", {}, el("span", { text: "역 " }), `도보 ${d.subwayMin}분`) : null,
+      d.moveIn ? el("div", {}, el("span", { text: "입주 " }), d.moveIn) : null,
+      d.rooms ? el("div", {}, el("span", { text: "방 " }), `${d.rooms}${d.baths ? `·욕실 ${d.baths}` : ""}`) : null,
+      d.landShareSqm ? el("div", {}, el("span", { text: "대지지분 " }), `${d.landShareSqm}㎡`) : null,
+    ) : null;
     return [
       el("div", { class: "card-top" }, topBadges(item)),
-      el("h3", { text: item.title || item.dong }),
-      el("div", { class: "sub", text: item.region }),
+      el("h3", { text: d?.jibun || item.title || item.dong }),
+      el("div", { class: "sub", text: d?.jibun ? `${item.region} · ${item.title}` : item.region }),
       el("div", { class: "price" }, priceText(item)),
       (item.priceHistory || []).length > 1 ? el("div", { class: "reason", text: `가격 이력 ${historyLine(item)}` }) : null,
-      facts, zoneLine,
+      facts, detailFacts, zoneLine,
+      d?.drops?.length ? el("div", { class: "note warn-note", text: `상세 탈락: ${d.drops.join(" · ")}` }) : null,
+      d?.checks?.length ? el("div", { class: "reason", text: `상세 확인: ${d.checks.join(" · ")}` }) : null,
       item.gone ? el("div", { class: "note warn-note", text: `${item.gone} 수집부터 목록에 없어 — 거래됐거나 내렸을 가능성` }) : null,
       item.buyWarning ? el("div", { class: "note warn-note", text: `⚠ ${item.buyWarning}` }) : null,
       stale ? el("div", { class: "reason", text: stale }) : null,
@@ -443,7 +554,10 @@
       el("div", { class: "price" }, priceText(item), el("small", { text: `감정 ${manwonLabel(item.appraisal / 10000)} · ${item.ratio ?? "-"}%` })),
       facts,
       item.specialTags && item.specialTags.length ? el("div", { class: "zone" }, el("b", { text: "권리 표시 " }), item.specialTags.join(", ")) : null,
+      item.zoneName ? el("div", { class: "zone" }, el("b", { text: "구역 " }), zoneButtons(item.zoneName),
+        `${item.zoneStage ? ` · ${item.zoneStage}` : ""}${item.zoneType ? ` (${item.zoneType})` : ""}`) : null,
       item.early ? el("div", { class: "zone" }, el("b", { text: "같은 동 초기 구역 " }), zoneButtons(item.early)) : null,
+      item.buyWarning ? el("div", { class: "note warn-note", text: `⚠ ${item.buyWarning}` }) : null,
       left !== null && left <= 14 && left >= 0 ? el("div", { class: "reason", text: "기일 2주 이내 — 조사 시간 부족 주의" }) : null,
       item.reason ? el("div", { class: "reason", text: item.reason }) : null,
     ];
@@ -455,6 +569,8 @@
     });
     card.append(starButton(item), ...(item.kind === "villa" ? villaCard(item) : auctionCard(item)).filter(Boolean));
     if (notes[item.id]) card.append(el("div", { class: "note", text: notes[item.id] }));
+    const otherNote = othersLine(item);
+    if (otherNote) card.append(otherNote);
     card.append(cardActions(item));
     card.addEventListener("click", (event) => { if (!event.target.closest("a, button")) openDetail(item); });
     card.addEventListener("keydown", (event) => { if (event.key === "Enter" && event.target === card) openDetail(item); });
@@ -523,11 +639,13 @@
         const text = area.value.trim();
         if (text) notes[item.id] = text; else delete notes[item.id];
         save(STORE.notes, notes);
-        status.textContent = "저장했어";
+        queueSync(item.id);
+        status.textContent = syncReady() ? "저장했어 · 시트로 보내는 중" : "저장했어";
         refresh();
       }, 500);
     });
     return section("내 판단",
+      othersLine(item),
       el("div", { class: "segs", role: "group", "aria-label": "판단" }, stateButton("검토"), stateButton("탈락")),
       el("p", { class: "hint", text: "이유(여러 개 가능)" }), reasons,
       el("p", { class: "hint" }, "의견 ", status), area);
@@ -553,6 +671,19 @@
     if (item.gone) body.push(el("div", { class: "note warn-note", text: `${item.gone} 수집부터 네이버 목록에 없어 — 거래됐거나 내렸을 가능성이 커. 아래는 마지막으로 본 정보야.` }));
     if (item.buyWarning) body.push(el("div", { class: "note warn-note", text: `⚠ ${item.buyWarning}` }));
     if (isVilla) {
+      const d = item.detail;
+      body.push(d ? section(`상세 분석 — ${d.status}${d.fetched ? ` (${d.fetched} 기준)` : ""}`,
+        d.drops?.length ? el("div", { class: "note warn-note", text: `탈락: ${d.drops.join(" · ")}` }) : null,
+        d.checks?.length ? el("div", { class: "note", text: `확인할 것: ${d.checks.join(" · ")}` }) : null,
+        kv([
+          ["지번", d.jibun || "비공개(중개사 문의)"], ["준공", d.builtYear ? `${d.builtYear}년 (${new Date().getFullYear() - d.builtYear}년차)` : ""],
+          ["구조·용도", [d.structure, d.purpose].filter(Boolean).join(" · ")], ["세대·층수", [d.households ? `${d.households}세대` : "", d.floors ? `지상 ${d.floors}층` : ""].filter(Boolean).join(" · ")],
+          ["엘리베이터", d.elevators === undefined ? "" : d.elevators ? `${d.elevators}대` : "없음"],
+          ["주차", [d.parkingCount !== undefined ? `${d.parkingCount}대` : "", d.parking === "N" ? "주차 불가" : d.parking === "Y" ? "주차 가능" : ""].filter(Boolean).join(" · ")],
+          ["방·욕실", d.rooms ? `방 ${d.rooms} · 욕실 ${d.baths ?? "-"}` : ""], ["역까지", d.subwayMin ? `도보 ${d.subwayMin}분` : ""],
+          ["입주", [d.moveIn, d.moveInTalk].filter(Boolean).join(" · ")], ["대지지분", d.landShareSqm ? `${d.landShareSqm}㎡ (${(d.landShareSqm / 3.3058).toFixed(1)}평)` : ""],
+          ["한줄 특징", d.headline], ["중개사 설명", d.description ? el("div", { class: "desc", text: d.description }) : ""],
+        ])) : section("상세 분석", el("p", { class: "hint", text: "아직 상세를 못 받은 매물이야 — 매일 새벽 순서대로 분석해." })));
       body.push(section("가격", kv([
         ["지금", priceText(item)],
         ["처음 본 가격", item.firstPrice ? `${manwonLabel(item.firstPrice)}${item.firstSeen ? ` (${item.firstSeen})` : ""}` : ""],
@@ -582,7 +713,13 @@
         ["1차 판정", item.verdict], ["판정 사유", item.reason], ["같은 동 초기 구역", item.early ? zoneButtons(item.early) : ""],
       ])));
       if (left !== null && left >= 0 && left <= 14) body.push(el("div", { class: "note warn-note", text: "기일 2주 이내 — 조사 시간 부족 주의" }));
-      body.push(el("p", { class: "hint", text: "경매는 아직 공식 구역 지도 판정이 없어(주소→좌표 변환 대기). 재개발닷컴에서 지번으로 확인해." }));
+      body.push(section("정비구역", kv([
+        ["지번", item.jibun], ["구역 판정", item.zone], ["구역", item.zoneName ? zoneButtons(item.zoneName) : ""], ["구역 유형", item.zoneType],
+        ["구역 단계", item.zoneStage], ["단계 구분", item.stageClass],
+      ]), el("p", { class: "hint", text: item.zone && item.zone !== "재개발닷컴 확인"
+        ? "재개발닷컴 지번 검색 결과야(자동). 최종은 구청 고시로 확인해."
+        : "지번을 못 뽑았거나 검색이 안 된 주소야. 재개발닷컴에서 직접 확인해." })));
+      body.push(section("문서 분석", el("p", { class: "hint", text: item.analysis ? "" : "매각물건명세서·감정평가서·현황조사서 분석은 준비 중이야." })));
     }
     body.push(reviewSection(item));
     body.push(section("링크", el("div", { class: "links" }, itemLinks(item))));
@@ -672,11 +809,14 @@
     const base = baseItems();
     const shown = sortItems(base.filter(matches));
     const dropped = base.filter(isDropped).length;
+    const pendingCount = ui.tab === "fav" || ui.showPending ? 0 : base.filter((i) => detailStatusOf(i) === "분석 전").length;
+    const detailDropped = ui.tab === "fav" || ui.details.includes("탈락") ? 0 : base.filter((i) => detailStatusOf(i) === "탈락").length;
     $("#resultLine").textContent = `${shown.length}건 표시 / 전체 ${base.length}건` +
-      `${dropped && !ui.showHidden && !ui.reviews.includes("탈락") && ui.tab !== "fav" ? ` · 탈락 ${dropped}건 제외` : ""}`;
+      `${pendingCount ? ` · 분석 전 ${pendingCount}건 숨김` : ""}${detailDropped ? ` · 상세 탈락 ${detailDropped}건 숨김` : ""}` +
+      `${dropped && !ui.showHidden && !ui.reviews.includes("탈락") && ui.tab !== "fav" ? ` · 내 판단 탈락 ${dropped}건 제외` : ""}`;
     const list = $("#list");
-    const filterKey = JSON.stringify([ui.tab, ui.q, ui.regions, ui.zoneNames, ui.zones, ui.verdicts, ui.reviews, ui.priceMin, ui.priceMax,
-      ui.areaMin, ui.areaMax, ui.priceBand, ui.areaBand, ui.ddayMax, ui.onlyNew, ui.hideFirst, ui.onlyEarly, ui.showHidden]);
+    const filterKey = JSON.stringify([ui.tab, ui.q, ui.regions, ui.zoneNames, ui.zones, ui.verdicts, ui.reviews, ui.details, ui.priceMin, ui.priceMax,
+      ui.areaMin, ui.areaMax, ui.priceBand, ui.areaBand, ui.ddayMax, ui.onlyNew, ui.hideFirst, ui.onlyEarly, ui.showHidden, ui.showPending]);
     const signature = `${filterKey}|${ui.sort}|${ui.view}`;
     if (signature !== refresh.lastSignature) { refresh.limit = PAGE_SIZE; refresh.lastSignature = signature; }
     const mapMode = ui.view === "map";
@@ -700,9 +840,12 @@
       const why = [];
       if (ui.q.trim()) why.push(`검색어 '${ui.q.trim()}'`);
       if ($("#filterBadge").textContent !== "0" && !$("#filterBadge").hidden) why.push(`필터 ${$("#filterBadge").textContent}개`);
+      const pending = base.filter((i) => detailStatusOf(i) === "분석 전").length;
       $("#emptyText").textContent = base.length === 0
         ? (ui.tab === "fav" ? "아직 관심 등록한 게 없어. 카드 오른쪽 위 ☆ 를 눌러." : "아직 데이터가 없어.")
-        : `${why.join(", ") || "조건"} 때문에 ${base.length}건이 다 가려졌어.`;
+        : pending === base.length && !ui.showPending
+          ? `상세 분석이 끝난 ${ui.tab === "auction" ? "경매 물건" : "매물"}이 아직 없어 — 분석 전 1차 후보 ${pending}건은 필터의 '분석 전 후보도 보기'를 켜면 보여.`
+          : `${why.join(", ") || "조건"} 때문에 ${base.length}건이 다 가려졌어.`;
       $("#emptyReset").hidden = base.length === 0;
     }
   }
@@ -760,7 +903,7 @@
 
   /* ---------- 입력 연결 ---------- */
   const NUMBER_KEYS = ["priceMin", "priceMax", "areaMin", "areaMax", "ddayMax"];
-  const SWITCH_KEYS = ["onlyNew", "hideFirst", "onlyEarly", "showHidden"];
+  const SWITCH_KEYS = ["onlyNew", "hideFirst", "onlyEarly", "showHidden", "showPending"];
   function bindInputs() {
     // 탭을 바꿔도 지역·구역 선택은 그대로 둔다(매매·경매를 같은 지역으로 비교하려고).
     for (const button of document.querySelectorAll(".tab")) button.addEventListener("click", () => { ui.tab = button.dataset.tab; refresh(); });
@@ -791,12 +934,13 @@
       $("#filterToggle").setAttribute("aria-expanded", String(!panel.hidden));
     });
     $("#exportFeedback").addEventListener("click", exportFeedback);
+    $("#syncSetup").addEventListener("click", setupSync);
     $("#emptyReset").addEventListener("click", () => $("#resetFilters").click());
     $("#more").addEventListener("click", () => { refresh.limit += PAGE_SIZE; refresh(); });
     $("#resetFilters").addEventListener("click", () => {
       zoneQuery = ""; $("#zoneQ").value = "";
-      Object.assign(ui, { q: "", regions: [], zoneNames: [], zones: [], verdicts: [], reviews: [], priceMin: "", priceMax: "", areaMin: "",
-        areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false, showHidden: false });
+      Object.assign(ui, { q: "", regions: [], zoneNames: [], zones: [], verdicts: [], reviews: [], details: [], priceMin: "", priceMax: "", areaMin: "",
+        areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false, showHidden: false, showPending: false });
       $("#q").value = "";
       for (const key of NUMBER_KEYS) $(`#${key}`).value = "";
       for (const key of SWITCH_KEYS) $(`#${key}`).checked = false;
@@ -862,6 +1006,8 @@
     renderStats();
     refresh();
     importFromHash();
+    $("#syncState").textContent = !FEEDBACK_URL ? "" : syncReady() ? `시트 연결 중 · ${sync.who}` : "시트 미연결";
+    if (syncReady()) { flushSync(); loadOthers(); }
   }
   start();
 })();

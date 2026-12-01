@@ -73,6 +73,10 @@
       <div class="chips" id="verdictChips"></div>
     </div>
     <div class="filter-group">
+      <h3>상세 분석</h3>
+      <div class="chips" id="detailChips"></div>
+    </div>
+    <div class="filter-group">
       <h3>내 판단</h3>
       <div class="chips" id="reviewChips"></div>
     </div>
@@ -87,11 +91,14 @@
       <label class="switch"><input type="checkbox" id="onlyNew"><span>신규·변동만</span></label>
       <label class="switch"><input type="checkbox" id="hideFirst"><span>1층 빼기</span></label>
       <label class="switch"><input type="checkbox" id="onlyEarly"><span>초기 단계 구역만</span></label>
-      <label class="switch"><input type="checkbox" id="showHidden"><span>탈락한 것도 보기</span></label>
+      <label class="switch"><input type="checkbox" id="showPending"><span>분석 전 후보도 보기</span></label>
+      <label class="switch"><input type="checkbox" id="showHidden"><span>내가 탈락시킨 것도 보기</span></label>
     </div>
     <div class="filter-actions">
       <button class="btn ghost" id="resetFilters">필터 초기화</button>
       <button class="btn ghost" id="exportFeedback" type="button" title="검토·탈락 판단과 의견을 파일로 받아 Chatty 에게 준다">내 판단 내보내기</button>
+      <button class="btn ghost" id="syncSetup" type="button" title="내 판단·의견을 구글 시트에 자동 저장(유진과 서로 보기)">시트 연결</button>
+      <span class="sync-state" id="syncState"></span>
     </div>
   </section>
 </div>
