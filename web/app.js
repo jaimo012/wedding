@@ -372,7 +372,7 @@
 
   /* ---------- 구글 시트 동기화(내 판단·이유·의견) ---------- */
   // 웹 앱 주소는 공개돼도 된다 — 비밀 문구가 맞아야 쓰고 읽는다. 비밀 문구는 각자 브라우저에만 저장한다.
-  const FEEDBACK_URL = "";
+  const FEEDBACK_URL = "https://script.google.com/macros/s/AKfycbykqad3GBN7p0WYdmVQBMWB_G_tcAqiB03GzulpMRhbpfekLQxhEfZMJ5U9SfmDIp9x/exec";
   const sync = load(STORE.sync, { who: "", secret: "", pending: [] });
   let others = {}; // 매물ID → [{who, decision, reasons, note, at}]
   const syncReady = () => Boolean(FEEDBACK_URL && sync.who && sync.secret);
