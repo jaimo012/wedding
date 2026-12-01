@@ -1,0 +1,140 @@
+"""입주 시점(세입자 만기)·매수 제한·필요 현금·추천 카드 양식(2026-12-02 알파 요청)."""
+import unittest
+from collections import Counter
+from datetime import date
+
+from naver_land.move_in import move_in
+from naver_land.recommend_card import FILL_ME, render_report
+from naver_land.recommend_rules import cash_needed, housing_problem, sale_rule, score_items
+
+TODAY = date(2026, 12, 2)
+DEADLINE = date(2027, 12, 31)
+RULES = {"계약마감": "2027-05-01", "입주마감": "2027-12-31", "자기자본만원": 30000, "대출기본만원": 34000, "LTV": 0.7,
+         "부대비율": 0.016, "예비비만원": 150, "최근연식_사용승인연도": 2000,
+         "수리비만원": {"구축": 5000, "최근연식": 2000}, "매수가상한만원": {"구축": 60000, "최근연식": 65000}}
+
+
+def judge(text, field="즉시입주"):
+    return move_in({"설명": text, "입주": field}, DEADLINE, TODAY)
+
+
+class MoveInTest(unittest.TestCase):
+    def test_tenant_expiry_overrides_immediate_field(self):
+        r = judge("현재 임대중이며, 27년 5월 만기입니다.")
+        self.assertEqual((r["세입자"], r["입주가능"], r["입주판정"]), ("있음", "2027-05", "일정 안"))
+
+    def test_date_formats(self):
+        self.assertEqual(judge("현 임차인 2억4000 만기 27.09.15일")["입주가능"], "2027-09")
+        self.assertEqual(judge("전세2.1억:만기271230협상가")["입주가능"], "2027-12")
+        self.assertEqual(judge("현전세 2027년4월 초 만기(보증금 2억)")["입주가능"], "2027-04")
+
+    def test_late_expiry_is_out_of_schedule(self):
+        r = judge("현재 임차인 살고 있고 2029년1월 임대차기간 만료일 입니다")
+        self.assertEqual((r["입주가능"], r["입주판정"]), ("2029-01", "일정 밖"))
+
+    def test_picks_date_next_to_expiry_word_not_area(self):
+        r = judge("임차인만기 27년4월5일로 실거주 협의가능 - 아래층(26.2㎡) 30.6평")
+        self.assertEqual(r["입주가능"], "2027-04")
+
+    def test_tenant_without_date_needs_check(self):
+        self.assertEqual(judge("전세 3억 안고 매매 가능 합니다.")["입주판정"], "확인 필요")
+
+    def test_years_left(self):
+        self.assertEqual(judge("현 임차 1.3억/30만, 만기 1년가량 남음")["입주가능"], "2027-12")
+
+    def test_past_expiry_needs_check(self):
+        r = judge("임차인 거주 중 (2026년 2월 만기 연장 완료)")
+        self.assertEqual(r["입주판정"], "확인 필요")
+        self.assertIn("지남", r["입주가능"])
+
+    def test_owner_rent_back_is_not_tenant(self):
+        r = judge("입주, 투자 가능해요(투자시 현 소유자전세가능)")
+        self.assertEqual((r["입주가능"], r["입주판정"]), ("즉시", "일정 안"))
+
+    def test_rental_business_takeover_blocks(self):
+        self.assertEqual(judge("월세15만원(28년2월만기) -임대사업자 승계조건")["입주판정"], "일정 밖")
+
+    def test_field_date_when_no_tenant_text(self):
+        r = judge("깨끗한 집", "2027년 03월 중순")
+        self.assertEqual((r["입주가능"], r["입주판정"]), ("2027-03", "일정 안"))
+        self.assertEqual(judge("깨끗한 집", "2028년 06월 하순")["입주판정"], "일정 밖")
+
+
+class SaleRuleTest(unittest.TestCase):
+    def test_redevelopment_ok_until_management(self):
+        self.assertEqual(sale_rule("신속통합기획 / 재개발(주택정비형)", "기획완료 / 구역지정")[0], "가능")
+        self.assertEqual(sale_rule("재개발", "관리처분인가")[0], "불가")
+        self.assertEqual(sale_rule("정비예정구역(계획 수립 중)", "정비계획 입안")[0], "가능")
+
+    def test_moa_before_and_after_union(self):
+        self.assertEqual(sale_rule("모아타운", "대상지선정")[0], "조건부")
+        self.assertEqual(sale_rule("모아타운 / 가로주택정비사업", "관리지역고시 / 조합설립인가추진중(연번부여)")[0], "조건부")
+        self.assertEqual(sale_rule("모아타운 / 가로주택정비사업", "관리지역고시 / 사업시행인가")[0], "불가")
+        self.assertEqual(sale_rule("가로주택정비사업 / 모아타운", "조합설립인가 / 위원회심의")[0], "불가")
+
+    def test_public_complex_blocked(self):
+        self.assertEqual(sale_rule("도심공공주택복합", "지구지정")[0], "불가")
+        self.assertEqual(sale_rule("", "", ["도심 공공주택 복합지구"])[0], "불가")
+
+    def test_conservation_projects_blocked(self):
+        self.assertEqual(sale_rule("정비구역(국토부)", "정비구역 지정", None, "명륜 혜화 성곽마을 주거환경관리사업")[0], "불가")
+        self.assertEqual(sale_rule("정비구역(국토부)", "정비구역 지정", None, "자세한사항별도확인:도시재생디자인과")[0], "불가")
+
+    def test_unknown_type(self):
+        self.assertEqual(sale_rule("", "")[0], "확인 필요")
+
+
+class HousingTest(unittest.TestCase):
+    def test_not_housing(self):
+        self.assertTrue(housing_problem({"주용도": "업무시설", "설명": ""}))
+        self.assertTrue(housing_problem({"주용도": "공동주택", "설명": "입주 가능  ※ 건축물대장상 제2종 근린생활시설"}))
+        self.assertTrue(housing_problem({"주용도": "공동주택", "설명": "전용이 넓은 오피스텔입니다 방3 화 2"}))
+        self.assertTrue(housing_problem({"주용도": "", "설명": "✔️ 오피스텔등기 취득세 지원"}))
+
+    def test_agent_ads_are_not_flagged(self):
+        self.assertEqual(housing_problem({"주용도": "공동주택", "설명": "🏠 아파트·빌라·오피스텔·단독·전원·상가주택"}), "")
+        self.assertEqual(housing_problem({"주용도": "공동주택", "설명": "주변 근생시설이 많이 있어 생활이 편리함"}), "")
+
+
+class CashTest(unittest.TestCase):
+    def test_loan_capped(self):
+        money = cash_needed(50000, 1992, RULES)
+        self.assertEqual(money["대출"], 34000)
+        self.assertAlmostEqual(money["필요현금"], 50000 - 34000 + 800 + 150 + 5000)
+
+    def test_recent_building_cheaper_repair(self):
+        self.assertEqual(cash_needed(35000, 2002, RULES)["수리비"], 2000)
+        self.assertEqual(cash_needed(35000, 2002, RULES)["대출"], 24500)
+
+
+class CardTest(unittest.TestCase):
+    def card(self):
+        row = {"지역": "서울시 중랑구", "동": "묵동", "가격(만원)": "50000", "전용㎡": "73.0", "층": "2/4", "해당층": "2", "총층": "4",
+               "방향": "남동향", "링크": "https://fin.land.naver.com/articles/1", "위도": "37.6", "경도": "127.0",
+               "가까운역": "먹골역 7호선", "역거리m": "349", "역보다높이m": "3", "접근판정": "통과", "단계구분": "초기"}
+        detail = {"방": "3", "욕실": "2", "엘리베이터": "0", "구조": "철근콘크리트구조", "세대수": "8", "주차가능": "Y", "대지지분㎡": "36.3",
+                  "설명": "현재 임대중이며, 27년 5월 만기입니다.", "입주": "즉시입주", "확인할것": "[]"}
+        card = {"row": row, "detail": detail, "구역": {"이름": "묵동 243-7", "유형": "모아타운", "단계": "대상지선정", "근거": "공공 지도"},
+                "매수제한": "조건부", "매수제한사유": ["모아"], "연식": 2002, "최근연식기준": 2000, "가격": 50000.0,
+                "돈": cash_needed(50000, 2002, RULES), "입주": move_in(detail, DEADLINE, TODAY), "로드뷰등급": "", "로드뷰평": "", "피드백": ""}
+        card["점수항목"] = score_items(row, detail, card)
+        card["점수"] = sum(p for p, _ in card["점수항목"])
+        return card
+
+    def test_card_has_fixed_sections_in_order(self):
+        text = render_report([self.card()], Counter({"추천 후보": 1}), RULES, TODAY)
+        order = ["한 줄 결론", "[매물 보기]", "| 집 |", "| 건물 |", "| 위치 |", "| 구역 |", "| 매수 제한 |", "| 입주 |", "| 돈 |",
+                 "**추천 이유**", "**걸리는 점**", "**확인할 것**", "**조사 메모**", "## 걸러진 매물"]
+        positions = [text.index(part) for part in order]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn(FILL_ME, text)
+
+    def test_tenant_card_lists_move_in_checks(self):
+        text = render_report([self.card()], Counter(), RULES, TODAY)
+        self.assertIn("입주 가능 **2027-05**", text)
+        self.assertIn("계약갱신요구권", text)
+        self.assertIn("6개월", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

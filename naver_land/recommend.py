@@ -1,0 +1,166 @@
+"""매물 추천 — 알파가 '추천해줘' 할 때 같은 양식(추천 카드)으로 답하기 위한 사실 정리기(2026-12-02 알파 요청).
+
+거르는 순서(하나라도 걸리면 뺀다. 뺀 이유별 개수는 보고서 맨 아래):
+  내 판단 탈락 → 1차 탈락 → 최종 구역 '안' 아님(공공 데이터·재개발닷컴 하나라도 '안' 규칙) → 상세 탈락·미수집
+  → 역·언덕 탈락 → 매수가 상한 초과 → 1층 → 매수 제한 '불가'(도공복·조합설립 뒤 모아·가로 등) → 입주 '일정 밖'
+남은 매물은 점수(naver_land.recommend_rules.score_items)로 줄 세운다.
+판단(한 줄 결론·구역 조사)은 Chatty 가 카드를 보고 덧붙인다 — 여기서는 사실과 규칙 결과만 낸다.
+실행: .venv\\Scripts\\python.exe -m naver_land.recommend [--top 5]  → reports/recommend_YYYY-MM-DD.md
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import logging
+import sys
+from collections import Counter
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from naver_land.move_in import move_in
+from naver_land.recommend_card import render_report
+from naver_land.recommend_rules import SALE_NO, cash_needed, housing_problem, load_rules, sale_rule, score_items
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+VILLA = PROJECT_ROOT / "data" / "villa"
+REPORT_DIR = PROJECT_ROOT / "reports"
+
+log = logging.getLogger("recommend")
+
+
+def _json(path: Path) -> dict[str, Any]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, json.JSONDecodeError) as error:
+        log.warning("못 읽음 %s: %s", path.name, error)
+        return {}
+
+
+def _year(detail: dict[str, Any]) -> int | None:
+    try:
+        return int(float(str(detail.get("사용승인연도"))))
+    except (TypeError, ValueError):
+        return None
+
+
+def zone_info(row: dict[str, Any], jaegebal: dict[str, Any], signals: list[str]) -> dict[str, str]:
+    """구역 이름·유형·단계와 '안'이라고 본 근거. 후보 칸이 비면 재개발닷컴 결과로 채운다."""
+    basis = []
+    if row.get("구역판정") == "안":
+        basis.append("공공 지도(서울시·국토부)")
+    if signals:
+        basis.append("토지이용계획(" + ", ".join(signals) + ")")
+    if jaegebal.get("판정") == "안":
+        basis.append("재개발닷컴")
+    return {"이름": row.get("구역명") or jaegebal.get("구역명", ""), "유형": row.get("구역유형") or jaegebal.get("유형", ""),
+            "단계": row.get("구역단계") or jaegebal.get("단계", ""), "근거": " + ".join(basis) or "근거 없음"}
+
+
+def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, Any], signals: list[str],
+               roadview: dict[str, Any], feedback: str, rules: dict[str, Any], today: date) -> dict[str, Any]:
+    """한 매물의 카드 자료(거르기 전). 거르기는 drop_reason 이 한다."""
+    year = _year(detail)
+    price = float(row.get("가격(만원)") or 0)
+    zone = zone_info(row, jaegebal, signals)
+    sale, sale_reasons = sale_rule(zone["유형"], zone["단계"], signals, zone["이름"])
+    card = {"row": row, "detail": detail, "구역": zone, "매수제한": sale, "매수제한사유": sale_reasons,
+            "연식": year, "최근연식기준": rules["최근연식_사용승인연도"], "가격": price,
+            "돈": cash_needed(price, year, rules), "입주": move_in(detail, date.fromisoformat(rules["입주마감"]), today),
+            "로드뷰등급": roadview.get("등급", ""), "로드뷰평": roadview.get("평", ""), "피드백": feedback}
+    card["점수항목"] = score_items(row, detail, card)
+    card["점수"] = sum(points for points, _ in card["점수항목"])
+    return card
+
+
+def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
+    """추천에서 뺄 이유(없으면 빈 글). 1차 거르기(구역·상세·탈락)는 pick 이 먼저 한다."""
+    row = card["row"]
+    if housing_problem(card["detail"]):
+        return "주택 아님(근생·오피스텔)"
+    if row.get("접근판정") == "탈락":
+        return "역·언덕 탈락"
+    cap = rules["매수가상한만원"]["최근연식" if card["돈"]["최근연식"] else "구축"]
+    if card["가격"] > cap:
+        return "매수가 상한 초과"
+    if rules.get("1층제외") and (row.get("해당층") == "1" or str(row.get("층", "")).startswith("1/")):
+        return "1층"
+    if card["매수제한"] == SALE_NO:
+        return "매수 제한 불가"
+    if card["입주"]["입주판정"] == "일정 밖":
+        return "입주 일정 밖"
+    return ""
+
+
+def pick(rules: dict[str, Any], today: date, top: int) -> tuple[list[dict[str, Any]], Counter]:
+    """후보 파일에서 추천 카드를 뽑는다 → (점수 높은 순 카드 top개, 뺀 이유별 개수)."""
+    from funnel import latest_decisions, user_dropped_ids, villa_zone
+    from naver_land.landuse import pnu_of, signals
+
+    with (VILLA / "candidates_latest.csv").open(encoding="utf-8-sig", newline="") as file:
+        rows = list(csv.DictReader(file))
+    details, jaegebal = _json(VILLA / "details.json"), _json(VILLA / "jaegebal_zone.json")
+    landuse = _json(PROJECT_ROOT / "data" / "geo" / "landuse_cache.json")
+    roadview = _json(PROJECT_ROOT / "data" / "roadview" / "notes.json")
+    decisions = latest_decisions(_json(PROJECT_ROOT / "data" / "feedback_cache.json").get("rows", []))
+    dropped = user_dropped_ids()
+    counts: Counter = Counter()
+    cards = []
+    for row in rows:
+        no = str(row.get("매물번호") or "")
+        detail = details.get(no) or {}
+        found = signals((landuse.get(pnu_of(detail)) or {}).get("지정"))
+        if f"v:{no}" in dropped or row.get("1차판정") == "탈락":
+            counts["내 판단·1차 탈락"] += 1
+            continue
+        if villa_zone(no, row, jaegebal, found) != "안":
+            counts["구역 '안' 아님(확인 대기 포함)"] += 1
+            continue
+        if detail.get("상세판정") not in ("통과", "확인"):
+            counts["상세 탈락·미수집"] += 1
+            continue
+        card = build_card(row, detail, jaegebal.get(no) or {}, found, roadview.get(no) or {}, decisions.get(f"v:{no}", ""), rules, today)
+        reason = drop_reason(card, rules)
+        if reason:
+            counts[reason] += 1
+            continue
+        cards.append(card)
+    counts["추천 후보"] = len(cards)
+    cards.sort(key=lambda c: (-c["점수"], c["가격"]))
+    return one_per_zone(cards)[:top], counts
+
+
+def one_per_zone(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """같은 구역 매물은 점수 가장 높은 1건만 카드로 — 나머지는 그 카드의 '같은구역'(매물번호·가격·점수)에 붙인다."""
+    best: dict[str, dict[str, Any]] = {}
+    out = []
+    for card in cards:
+        key = card["구역"]["이름"] or f"{card['row'].get('동')} (구역 이름 없음)"
+        if key in best:
+            best[key]["같은구역"].append(card)
+            continue
+        card["같은구역"] = []
+        best[key] = card
+        out.append(card)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    rules = load_rules()
+    parser = argparse.ArgumentParser(description="매물 추천 카드 만들기")
+    parser.add_argument("--top", type=int, default=rules.get("추천개수", 5))
+    args = parser.parse_args(argv)
+    today = date.today()
+    cards, counts = pick(rules, today, args.top)
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    out = REPORT_DIR / f"recommend_{today.isoformat()}.md"
+    out.write_text(render_report(cards, counts, rules, today), encoding="utf-8")
+    log.info("[추천] %d건 → %s / %s", len(cards), out, dict(counts))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

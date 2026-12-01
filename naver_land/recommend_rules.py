@@ -1,0 +1,141 @@
+"""매물 추천 규칙(순수 함수) — 매수 제한(유형별), 필요 현금, 추천 점수(장점·단점).
+데이터를 읽고 거르는 건 naver_land.recommend, 카드 글은 naver_land.recommend_card.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+RULES_PATH = PROJECT_ROOT / "notes" / "recommend_rules.json"
+SALE_OK, SALE_IF, SALE_CHECK, SALE_NO = "가능", "조건부", "확인 필요", "불가"
+SALE_RANK = {SALE_OK: 0, SALE_IF: 1, SALE_CHECK: 2, SALE_NO: 3}
+SMALL_TYPES = re.compile(r"가로|소규모|모아|자율주택")
+AFTER_UNION = re.compile(r"조합설립인가(?!추진)|조합설립완료|사업시행|관리처분|착공")
+# 아파트를 새로 짓지 않는 사업(저층 주거지 보존·개선) — 국토부 '정비구역' 지도에 섞여 나온다(혜화동 성곽마을 등)
+NO_NEW_HOUSING = re.compile(r"주거환경관리|도시재생|관리형|존치")
+# 집이 아닌 매물(근린생활시설·오피스텔) — 주택담보대출(생애최초 LTV)이 안 되고, 재개발에서 아파트 분양 대상이 아닐 수 있다.
+# 중개사 광고 문구('아파트·빌라·오피스텔 전문')에 안 걸리게, 이 집을 가리키는 표현만 잡는다.
+NOT_HOUSING_USE = re.compile(r"업무시설|근린생활|숙박|판매")
+NOT_HOUSING_TEXT = re.compile(
+    r"(건축물대장상|대장상|공부상|용\s*도\s*:?)\s*(은|는|으로)?\s*(제?\s*\d\s*종\s*)?(근린생활|근생|오피스텔|업무시설)"
+    r"|주거용\s*오피스텔|오피스텔\s*(입니다|로\s*(되어|등재|등제)|등기|\s*취득세)|근생\s*(물건|빌라)|\d\s*종\s*근린생활시설")
+REDEV_TYPES = re.compile(r"재개발|신속통합|재정비|주택정비형|정비구역|정비예정")
+
+
+def load_rules(path: Path = RULES_PATH) -> dict[str, Any]:
+    if not path.exists():
+        raise FileNotFoundError(f"추천 기준 파일 없음: {path} — 예산·일정은 notes/ 에 둔다")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _pairs(zone_type: str, stage: str) -> list[tuple[str, str]]:
+    """'A / B' 로 이어진 구역 유형·단계를 짝짓는다. 개수가 다르면 통째로 한 짝."""
+    types, stages = [t.strip() for t in zone_type.split("/")], [s.strip() for s in stage.split("/")]
+    return list(zip(types, stages)) if len(types) == len(stages) else [(zone_type, stage)]
+
+
+def sale_rule(zone_type: str, stage: str, landuse_signals: list[str] | None = None, zone_name: str = "") -> tuple[str, list[str]]:
+    """유형별 매수 제한(notes/criteria.md, 투기과열지구 기준) → (판정, 사유들). 여러 구역이면 가장 나쁜 판정."""
+    found: list[tuple[str, str]] = []
+    keep_type = NO_NEW_HOUSING.search(f"{zone_name} {zone_type}")
+    if keep_type:
+        found.append((SALE_NO, f"'{keep_type.group(0)}' 사업 — 아파트를 새로 짓는 재개발이 아님"))
+    if any("도심 공공주택" in s for s in landuse_signals or []):
+        found.append((SALE_NO, "도심공공주택 복합지구 — 후보지 발표 뒤 취득하면 현금청산"))
+    for kind, step in _pairs(str(zone_type or ""), str(stage or "")):
+        if "도심공공" in kind:
+            found.append((SALE_NO, "도심공공주택 복합사업 — 후보지 발표 뒤 취득하면 현금청산"))
+        elif SMALL_TYPES.search(kind) or "재건축" in kind:
+            name = "모아·가로·소규모" if SMALL_TYPES.search(kind) else "재건축"
+            if AFTER_UNION.search(step):
+                found.append((SALE_NO, f"{name}: 조합설립인가 뒤 취득 — 조합원 못 됨({step})"))
+            else:
+                found.append((SALE_IF, f"{name}: 조합설립인가 전에 취득(잔금·등기)해야 조합원"))
+        elif "장기전세" in kind:
+            found.append((SALE_CHECK, "역세권 장기전세 — 조합원 규칙을 따로 확인"))
+        elif REDEV_TYPES.search(kind):
+            found.append((SALE_NO, "재개발: 관리처분인가 뒤 — 조합원 지위 승계 막힘") if "관리처분" in step
+                         else (SALE_OK, "재개발: 관리처분인가 전까지 사고팔 수 있음"))
+        elif kind:
+            found.append((SALE_CHECK, f"'{kind}' 유형 규칙 확인 필요"))
+    if not found:
+        return SALE_CHECK, ["구역 유형 모름"]
+    worst = max(found, key=lambda item: SALE_RANK[item[0]])[0]
+    return worst, list(dict.fromkeys(reason for _, reason in found))
+
+
+def housing_problem(detail: dict[str, Any]) -> str:
+    """집(공동주택)이 아니면 그 이유 한 줄, 집이면 빈 글. 건축물대장 주용도 → 설명 글 순서로 본다."""
+    use = str(detail.get("주용도") or "")
+    if NOT_HOUSING_USE.search(use):
+        return f"건축물대장 주용도 '{use}' — 주택 아님"
+    found = NOT_HOUSING_TEXT.search(str(detail.get("설명") or ""))
+    return f"설명에 '{found.group(0).strip()}' — 근생·오피스텔이면 주담대·입주권 막힘" if found else ""
+
+
+def _number(value: Any) -> float | None:
+    try:
+        return float(str(value).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def cash_needed(price_manwon: float, built_year: int | None, rules: dict[str, Any]) -> dict[str, float]:
+    """필요 현금(만원) = 매수가 − 대출 + 세금·중개(부대비율) + 예비비 + 수리비. 대출 = min(매수가×LTV, 기본 대출)."""
+    recent = bool(built_year and built_year >= rules["최근연식_사용승인연도"])
+    loan = min(price_manwon * rules["LTV"], rules["대출기본만원"])
+    repair = rules["수리비만원"]["최근연식" if recent else "구축"]
+    cash = price_manwon - loan + price_manwon * rules["부대비율"] + rules["예비비만원"] + repair
+    return {"대출": loan, "수리비": repair, "필요현금": cash, "남는현금": rules["자기자본만원"] - cash, "최근연식": recent}
+
+
+def score_items(row: dict[str, Any], detail: dict[str, Any], extra: dict[str, Any]) -> list[tuple[int, str]]:
+    """(점수, 설명) 목록. 양수 = 추천 이유, 0·음수 = 걸리는 점."""
+    items: list[tuple[int, str]] = []
+    add = items.append
+    if row.get("단계구분") == "초기":
+        add((2, f"초기 단계({row.get('구역단계') or '단계 미상'})"))
+    if extra["매수제한"] == SALE_OK:
+        add((1, "재개발 — 관리처분 전까지 사고팔 수 있어 '살다가 매도' 전략에 맞음"))
+    dist, climb = _number(row.get("역거리m")), _number(row.get("역보다높이m"))
+    if dist is not None:
+        near = 2 if dist <= 300 else 1 if dist <= 500 else 0
+        add((near, f"{row.get('가까운역')} {dist:.0f}m" + ("" if near else "(500m 넘음)")))
+    if climb is not None:
+        add((1, f"평지(역과 {climb:.0f}m 차)") if climb <= 10 else (-1, f"역보다 {climb:.0f}m 높음(언덕)") if climb >= 20 else (0, f"역보다 {climb:.0f}m 높음"))
+    if row.get("접근판정") == "감점":
+        add((-2, row.get("접근사유") or "역 접근 감점"))
+    area = _number(row.get("전용㎡")) or 0
+    if area >= 60:
+        add((2 if area >= 70 else 1, f"전용 {area:.0f}㎡로 넓음"))
+    if (_number(detail.get("욕실")) or 0) >= 2:
+        add((1, "욕실 2개"))
+    year = extra["연식"]
+    if year and year >= extra["최근연식기준"]:
+        add((1, f"{year}년 건물 — 수리비 적음"))
+    share = _number(detail.get("대지지분㎡"))
+    if share:
+        add((2 if share >= 40 else 1 if share >= 33 else 0, f"대지지분 {share:.1f}㎡"))
+    parking = str(detail.get("주차가능") or "")
+    if parking in ("Y", "N"):
+        add((1, "주차 가능") if parking == "Y" else (-1, "주차 불가"))
+    floor, top = _number(row.get("해당층")), _number(row.get("총층"))
+    if str(detail.get("엘리베이터")) in ("0", "None", "") and floor and floor >= 4:
+        add((-1, f"엘리베이터 없는 {floor:.0f}층"))
+    if floor and top and floor == top:
+        add((0, "꼭대기 층 — 누수·단열 확인"))
+    grade = extra["로드뷰등급"]
+    roadview = {"좋음": (1, "로드뷰 좋음"), "보통": (0, "로드뷰 보통"), "감점": (-2, f"로드뷰 감점: {extra['로드뷰평']}")}
+    add(roadview.get(grade, (0, "로드뷰 아직 안 봄")))
+    if extra["입주"]["입주판정"] == "확인 필요":
+        add((-1, f"입주 시점 확인 필요: {extra['입주']['입주근거']}"))
+    if row.get("입주권확인"):
+        add((-3, row["입주권확인"]))
+    if extra["돈"]["남는현금"] >= 10000:
+        add((1, f"현금 여유 {extra['돈']['남는현금'] / 10000:.1f}억"))
+    if extra["피드백"] == "검토":
+        add((1, "알파가 '검토' 표시한 매물"))
+    return items
