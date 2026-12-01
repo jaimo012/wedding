@@ -723,6 +723,7 @@
       ])));
       body.push(section("정비구역", kv([
         ["구역 판정", item.zone ? `${item.zone} — ${item.zoneSource || item.zoneWait || ""}` : ""], ["구역", item.zoneName ? zoneButtons(item.zoneName) : ""],
+        ["토지이용계획", item.landUse ? ([...item.landUse.signals, ...item.landUse.weak.map((w) => `${w}(존치구역일 수 있음)`)].join(" · ") || "재개발 관련 지정 없음") : ""],
         ["구역 유형", item.zoneType], ["구역 단계", item.zoneStage], ["단계 구분", item.stageClass],
         ["공식 지도", item.mapZone && item.mapZone !== item.zone ? `${item.mapZone} (참고)` : ""],
         ["같은 동 초기 구역", item.early ? zoneButtons(item.early) : ""],
