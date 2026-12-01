@@ -32,19 +32,42 @@ class VworldZone:
     remark: str
     notice_date: str
     polygon: Any
+    crs: str = "EPSG:5174"  # 파일마다 다르다(_5174_ 판 = 5174, 아니면 .prj 의 좌표계 — 2026-11판은 EPSG:5186)
+
+
+def _clean(value: str | None) -> str:
+    """dbf 빈 칸은 널 문자(\x00)로 채워져 온다 — 지우고 앞뒤 공백도 지운다."""
+    return (value or "").replace("\x00", "").strip()
 
 
 def _zone_name(record: dict[str, str], kind: str) -> str:
-    alias = (record.get("ALIAS") or "").strip()
+    alias = _clean(record.get("ALIAS"))
     if alias:
         return alias
-    remark = (record.get("REMARK") or "").strip()
+    remark = _clean(record.get("REMARK"))
     return (remark[:30] + "…") if len(remark) > 30 else (remark or kind)
+
+
+def _file_crs(archive: zipfile.ZipFile) -> str:
+    """압축 안 .prj 로 좌표계를 정한다. 못 읽으면 EPSG:5174."""
+    prj = next((n for n in archive.namelist() if n.lower().endswith(".prj")), None)
+    if not prj:
+        return "EPSG:5174"
+    try:
+        from pyproj import CRS
+
+        crs = CRS.from_wkt(archive.read(prj).decode("utf-8", "replace"))
+        if crs.is_bound:  # 브이월드 2026-11판 .prj 는 'EPSG:5186 → WGS84' 묶음 모양이다
+            crs = crs.source_crs
+        epsg = crs.to_epsg()
+        return f"EPSG:{epsg}" if epsg else crs.to_wkt()
+    except Exception:  # noqa: BLE001
+        return "EPSG:5174"
 
 
 def load_vworld_zones(folder: Path = VWORLD_DIR) -> list[VworldZone]:
     zones: list[VworldZone] = []
-    for path in sorted(folder.glob("*_5174_*.zip")) if folder.exists() else []:
+    for path in sorted(folder.glob("*.zip")) if folder.exists() else []:
         ds = path.name.split("_", 1)[0]
         kind = KIND.get(ds, "정비 구역")
         try:
@@ -52,6 +75,7 @@ def load_vworld_zones(folder: Path = VWORLD_DIR) -> list[VworldZone]:
             dbf = next(n for n in archive.namelist() if n.lower().endswith(".dbf"))
             _, records = _read_dbf_records(archive.read(dbf))
             shapes = list(_iter_shp_polygons(archive.read(dbf[:-4] + ".shp")))
+            crs = _file_crs(archive)
         except (OSError, StopIteration, zipfile.BadZipFile) as error:
             log.warning("브이월드 파일을 못 읽음 %s: %s", path.name, error)
             continue
@@ -59,8 +83,8 @@ def load_vworld_zones(folder: Path = VWORLD_DIR) -> list[VworldZone]:
             geometry = rings_to_geometry(rings)
             if geometry is None or geometry.is_empty:
                 continue
-            zones.append(VworldZone(kind, _zone_name(record, kind), (record.get("REMARK") or "").strip(),
-                                    (record.get("NTFDATE") or "").strip(), geometry))
+            zones.append(VworldZone(kind, _zone_name(record, kind), _clean(record.get("REMARK")),
+                                    _clean(record.get("NTFDATE")), geometry, crs))
     return zones
 
 
@@ -69,30 +93,39 @@ class VworldJudge:
 
     def __init__(self, zones: list[VworldZone]) -> None:
         self.zones = zones
-        self._tree = None
+        # 좌표계별로 나눠 따로 찾는다(파일마다 좌표계가 다를 수 있다)
+        self._groups: dict[str, tuple[list[VworldZone], Any, Any]] = {}
         if zones:
+            from pyproj import Transformer
             from shapely.strtree import STRtree
 
-            self._tree = STRtree([z.polygon for z in zones])
+            by_crs: dict[str, list[VworldZone]] = {}
+            for zone in zones:
+                by_crs.setdefault(zone.crs, []).append(zone)
+            for crs, group in by_crs.items():
+                transformer = None if crs == "EPSG:5174" else Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+                self._groups[crs] = (group, STRtree([z.polygon for z in group]), transformer)
 
     def __len__(self) -> int:
         return len(self.zones)
 
     def find(self, lat: Any, lon: Any) -> VworldZone | None:
-        if not self._tree:
+        if not self._groups:
             return None
         try:
-            x, y = wgs84_to_source(float(lat), float(lon))
+            lat_f, lon_f = float(lat), float(lon)
         except (TypeError, ValueError):
             return None
         from shapely.geometry import Point
 
-        point = Point(x, y)
-        for index in self._tree.query(point):
-            zone = self.zones[int(index)]
-            if zone.polygon.covers(point):
-                return zone
-        return None
+        # 초기 단계(정비예정구역)를 먼저 돌려준다 — 같은 필지가 둘 다에 들면 더 이른 단계가 의미 있다
+        hits: list[VworldZone] = []
+        for crs, (group, tree, transformer) in self._groups.items():
+            x, y = wgs84_to_source(lat_f, lon_f) if transformer is None else transformer.transform(lon_f, lat_f)
+            point = Point(x, y)
+            hits.extend(group[int(i)] for i in tree.query(point) if group[int(i)].polygon.covers(point))
+        hits.sort(key=lambda z: 0 if z.kind.startswith("정비예정") else 1)
+        return hits[0] if hits else None
 
 
 @lru_cache(maxsize=1)
@@ -103,7 +136,9 @@ def default_judge() -> VworldJudge:
 
 
 def apply_vworld(fields: dict[str, Any], row: dict[str, Any], judge: VworldJudge | None = None) -> dict[str, Any]:
-    """공식 지도로 '안'이 아닌 매물이 브이월드 구역 안이면 '안'으로 올린다(초기 단계)."""
+    """공식 지도로 '안'이 아닌 매물이 브이월드 구역 안이면 '안'으로 올린다(초기 단계).
+    지도에 없다고 '밖'으로 정하지 않는다 — 경기 국토부 지도는 성남·안양·하남 정비예정구역이 거의 비어 있다
+    (2026-12-01 확인). '밖' 확정은 재개발닷컴이 한다."""
     if fields.get("구역판정") in ("안",):
         return fields
     judge = judge or default_judge()

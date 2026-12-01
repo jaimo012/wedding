@@ -29,6 +29,18 @@ class VworldTest(unittest.TestCase):
         fields = apply_vworld({"구역판정": "초기구역 같은 동"}, self.outside, self.judge)
         self.assertEqual(fields["구역판정"], "초기구역 같은 동")
 
+    def test_gyeonggi_not_in_zone_stays_for_jaegebal(self):
+        row = {**self.outside, "지역": "경기도 성남시 수정구"}
+        fields = apply_vworld({"구역판정": "재개발닷컴 확인"}, row, self.judge)
+        self.assertEqual(fields["구역판정"], "재개발닷컴 확인")  # 지도에 없다고 '밖'으로 정하지 않는다
+
+    def test_null_filled_name_falls_back(self):
+        from naver_land.vworld_zones import _zone_name
+
+        record = {"ALIAS": "\x00" * 20, "REMARK": "정비사업 후보지 행위제한지역\x00\x00"}
+        self.assertEqual(_zone_name(record, "정비구역(국토부)"), "정비사업 후보지 행위제한지역")
+        self.assertEqual(_zone_name({"ALIAS": "\x00", "REMARK": "\x00"}, "정비구역(국토부)"), "정비구역(국토부)")
+
     def test_official_inside_kept(self):
         fields = apply_vworld({"구역판정": "안", "구역명": "신림10구역"}, self.inside, self.judge)
         self.assertEqual(fields["구역명"], "신림10구역")
