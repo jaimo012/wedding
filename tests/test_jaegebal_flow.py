@@ -148,3 +148,22 @@ class LotRecheckTest(unittest.TestCase):
             lookup.cache["지번"]["대조동 220-26"] = old
             self.assertEqual(lookup.search("대조동 220-26")["판정"], "밖")  # 다시 못 보면 옛 결과를 쓴다
             self.assertEqual(lookup.search("대조동 220-26", network=False)["판정"], "밖")
+
+
+class AuctionOrRuleTest(unittest.TestCase):
+    def test_landuse_keeps_alive_when_jaegebal_says_out(self):
+        from auction.zone import apply_public_data, lookup_order
+
+        row = {"토지이용계획": "건축허가·착공제한지역 · 재정비촉진지구(존치구역일 수 있음)"}
+        fields = apply_public_data({"구역판정": "밖", "구역명": "", "구역근거": "재개발닷컴 지번 확인"}, row)
+        self.assertEqual(fields["구역판정"], "안")
+        self.assertIn("재개발닷컴엔 없음", fields["구역근거"])
+        self.assertEqual(fields["구역단계"], "건축허가·착공제한지역")
+        weak_only = apply_public_data({"구역판정": "밖"}, {"토지이용계획": "재정비촉진지구(존치구역일 수 있음)"})
+        self.assertEqual(weak_only["구역판정"], "밖")  # 약한 신호만으로는 살리지 않는다(길음동 1238)
+        none = apply_public_data({"구역판정": "밖"}, {"토지이용계획": "재개발 관련 지정 없음"})
+        self.assertEqual(none["구역판정"], "밖")
+        rows = [{"1차판정": "통과", "매각기일": "2026-12-01", "토지이용계획": "정비구역"},
+                {"1차판정": "통과", "매각기일": "2026-12-09", "발표후보지": "신통 재개발 후보지 근처: 대조동 212 일대(173m)"},
+                {"1차판정": "통과", "매각기일": "2026-12-05", "토지이용계획": "재개발 관련 지정 없음"}]
+        self.assertEqual([r["매각기일"] for r in sorted(rows, key=lookup_order)], ["2026-12-09", "2026-12-05", "2026-12-01"])

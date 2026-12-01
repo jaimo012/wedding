@@ -28,6 +28,8 @@ from naver_land.zone_tag import (
 
 AUCTION_ZONE_COLUMNS = ("지번", "구역판정", "구역명", "구역유형", "구역단계", "단계구분", "매수주의", "재개발닷컴링크", "구역근거", "토지이용계획", "발표후보지")
 NO_SIGNAL = "재개발 관련 지정 없음"
+WEAK_MARK = "(존치구역일 수 있음)"
+SOURCE_LANDUSE = "토지이용계획(브이월드 공식)"
 SOURCE_JAEGEBAL = "재개발닷컴 지번 확인"
 
 log = logging.getLogger("auction.zone")
@@ -55,12 +57,40 @@ def zone_fields(result: dict[str, Any], zone_info: dict[str, str] | None, early:
     return fields
 
 
+def strong_landuse(row: dict[str, Any]) -> list[str]:
+    """토지이용계획 칸에서 '안'의 근거가 되는 지정만(재정비촉진지구처럼 존치를 덮는 약한 신호는 뺀다)."""
+    text = str(row.get("토지이용계획") or "")
+    if not text or text == NO_SIGNAL:
+        return []
+    return [part for part in text.split(" · ") if part and WEAK_MARK not in part]
+
+
 def lookup_order(row: dict[str, Any]) -> tuple[int, int, str]:
-    """특수태그 없는 물건 먼저(0), 임차인 태그 물건 뒤(1).
-    같은 묶음 안에서는 토지이용계획에 재개발 관련 지정이 있는 물건 먼저, 그다음 매각기일 빠른 순."""
-    landuse = str(row.get("토지이용계획") or "")
-    has_signal = (bool(landuse) and landuse != NO_SIGNAL) or bool(row.get("발표후보지"))
-    return (1 if row.get("1차판정") == "권리확인" else 0, 0 if has_signal else 1, str(row.get("매각기일") or "9999"))
+    """재개발닷컴 조회 순서 — 특수태그 없는 물건 먼저(0), 임차인 태그 물건 뒤(1).
+    같은 묶음 안에서는 2026-12-01 알파 규칙('공공 데이터나 재개발닷컴 중 하나라도 안이면 살림')에 맞춰
+    살지 죽을지 재개발닷컴에 달린 물건 먼저: 발표 후보지 근처(0) → 나머지(1) → 토지이용계획으로 이미 살아 있는 물건(2).
+    그다음 매각기일 빠른 순."""
+    if strong_landuse(row):
+        tier = 2
+    elif row.get("발표후보지"):
+        tier = 0
+    else:
+        tier = 1
+    return (1 if row.get("1차판정") == "권리확인" else 0, tier, str(row.get("매각기일") or "9999"))
+
+
+def apply_public_data(fields: dict[str, str], row: dict[str, Any]) -> dict[str, str]:
+    """재개발닷컴 결과가 '밖'이거나 아직 없어도 토지이용계획에 재개발 지정이 있으면 '안'으로 살린다(하나라도 안이면 살림)."""
+    strong = strong_landuse(row)
+    if not strong or fields.get("구역판정") == VERDICT_INSIDE:
+        return fields
+    jaegebal_out = fields.get("구역판정") in (VERDICT_OUTSIDE, VERDICT_EARLY_SAME_DONG)
+    fields.update({
+        "구역판정": VERDICT_INSIDE, "구역명": fields.get("구역명", ""), "구역유형": "",
+        "구역단계": " · ".join(strong), "단계구분": "", "매수주의": "",
+        "구역근거": SOURCE_LANDUSE + (" — 재개발닷컴엔 없음" if jaegebal_out else " — 재개발닷컴 미확인"),
+    })
+    return fields
 
 
 def tag_auction_rows(
@@ -112,7 +142,7 @@ def tag_auction_rows(
             fields = zone_fields(result, info, early_by_dong.get(row.get("동", ""), []))
             if fields["구역판정"] == VERDICT_CHECK_SITE and not allowed:
                 fields["구역단계"] = waiting_reason(row, analysis)
-            row.update(fields)
+            row.update(apply_public_data(fields, row))
             label = fields["구역판정"] if allowed or fields["구역근거"] else "조회 미룸(임차인 확인 전)"
             counts[label] = counts.get(label, 0) + 1
         log.info("[경매 구역] %s (재개발닷컴 접속 %d회%s)", counts, lookup.requests,
