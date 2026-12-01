@@ -66,8 +66,8 @@ def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], done: dict
                     continue
             except ValueError:
                 pass
-        found = signals(((landuse or {}).get(pnu_of(detail)) or {}).get("지정")) + (extra_signals or {}).get(no, [])
-        todo.append((priority_key(row, detail, found), no, jibun))
+        found = signals(((landuse or {}).get(pnu_of(detail)) or {}).get("지정"))
+        todo.append((priority_key(row, detail, found, (extra_signals or {}).get(no, [])), no, jibun))
     todo.sort()
     return [(no, jibun) for _, no, jibun in todo[:limit]]
 

@@ -33,14 +33,14 @@ class LandUseTest(unittest.TestCase):
             self.assertEqual(signals(client.fetch(PNU)), ["정비구역"])
             self.assertFalse(LandUseClient(key="", cache_path=path, today=date(2027, 1, 30)).is_fresh(PNU))
 
-    def test_landuse_signal_goes_first(self):
+    def test_landuse_signal_goes_last_because_already_alive(self):  # 2026-12-01 '하나라도 안이면 살림' 규칙
         rows = [{"매물번호": "kw", "구역판정": "경계", "지역": "서울시 성북구", "경계거리m": "10"},
                 {"매물번호": "sig", "구역판정": "초기구역 같은 동", "지역": "서울시 성북구", "경계거리m": ""}]
         details = {"kw": {"지번": "가동 1", "상세판정": "통과", "설명": "재개발 기대"},
                    "sig": {"지번": "가동 2", "상세판정": "확인", "원본": {"articleDetail": {"pnu": PNU}}}}
         landuse = {PNU: {"확인일": "2026-12-01", "지정": [["UDX100", "건축허가·착공제한지역", "포함"]]}}
         picked = pick_targets(rows, details, {}, date(2026, 12, 1), 10, set(), landuse)
-        self.assertEqual([no for no, _ in picked], ["sig", "kw"])
+        self.assertEqual([no for no, _ in picked], ["kw", "sig"])
 
     def test_managed_type_not_verdict(self):
         self.assertIn("BZ107", NON_VERDICT_CODES)  # 주거환경개선(관리형) — 길음동 1238 오판

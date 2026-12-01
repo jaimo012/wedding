@@ -62,10 +62,34 @@ def official_inside(row: dict[str, str]) -> bool:
     return row.get("구역판정") == "안"
 
 
-def villa_zone(no: str, row: dict[str, str], jaegebal: dict[str, Any]) -> str:
-    """매매 최종 구역 판정: 재개발닷컴 확인 결과가 있으면 그것, 없으면 공식 지도."""
+def landuse_signals_for(no: str, details: dict[str, Any], landuse: dict[str, Any] | None = None) -> list[str]:
+    """매물 필지의 토지이용계획 재개발 관련 지정(브이월드). landuse 를 안 주면 저장본을 읽는다."""
+    from naver_land.landuse import pnu_of, signals
+
+    cache = landuse if landuse is not None else _landuse_cache()
+    return signals((cache.get(pnu_of(details.get(str(no)))) or {}).get("지정"))
+
+
+def _landuse_cache() -> dict[str, Any]:
+    global _LANDUSE
+    if _LANDUSE is None:
+        _LANDUSE = _load(DATA / "geo" / "landuse_cache.json")
+    return _LANDUSE
+
+
+_LANDUSE: dict[str, Any] | None = None
+
+
+def villa_zone(no: str, row: dict[str, str], jaegebal: dict[str, Any], landuse_signals: list[str] | None = None) -> str:
+    """매매 최종 구역 판정 — 2026-12-01 알파 규칙: 공공 데이터(공식 지도 '안'·토지이용계획 재개발 지정)나
+    재개발닷컴 중 하나라도 '안'이면 '안'. 재개발닷컴이 '밖'이고 공공 데이터도 없을 때만 '밖'.
+    재개발닷컴을 아직 못 봤으면 공식 지도 판정 그대로(확인 대기 — 지우지 않는다)."""
     result = jaegebal.get(str(no)) or {}
-    return result.get("판정") if result.get("판정") in ("안", "밖") else (row.get("구역판정") or "")
+    if row.get("구역판정") == "안" or landuse_signals or result.get("판정") == "안":
+        return "안"
+    if result.get("판정") == "밖":
+        return "밖"
+    return row.get("구역판정") or ""
 
 
 def villa_passes_detail(no: str, details: dict[str, Any]) -> bool:
@@ -74,10 +98,10 @@ def villa_passes_detail(no: str, details: dict[str, Any]) -> bool:
 
 
 def villa_ready_for_field_work(no: str, row: dict[str, str], details: dict[str, Any], jaegebal: dict[str, Any],
-                               dropped: set[str]) -> bool:
-    """로드뷰·증거 자료 대상: 상세 통과·확인 + 최종 구역 '안' + 내 판단 탈락 아님."""
+                               dropped: set[str], landuse: dict[str, Any] | None = None) -> bool:
+    """로드뷰·증거 자료 대상: 상세 통과·확인 + 최종 구역 '안'(하나라도 '안' 규칙) + 내 판단 탈락 아님."""
     return (f"v:{no}" not in dropped and villa_passes_detail(no, details)
-            and villa_zone(no, row, jaegebal) == "안")
+            and villa_zone(no, row, jaegebal, landuse_signals_for(no, details, landuse)) == "안")
 
 
 def auction_ready_for_docs(row: dict[str, str], dropped: set[str]) -> bool:

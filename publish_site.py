@@ -134,14 +134,28 @@ DETAIL_FIELDS = {  # details.json(한글 칸) → 사이트 칸
 }
 
 
-def apply_jaegebal(item: dict[str, Any], result: dict[str, Any] | None) -> None:
-    """재개발닷컴 지번 확인 결과가 있으면 그걸 최종 구역 판정으로 쓴다(알파 원칙). 공식 지도 판정은 참고로 남긴다."""
-    if not result or result.get("판정") not in ("안", "밖"):
-        if item.get("zone") == "안" and ("정비예정" in str(item.get("zoneType", "")) or "국토부" in str(item.get("zoneType", ""))):
-            item["zoneSource"] = "국토부 정비예정구역·정비구역 지도(브이월드)"
-        elif item.get("zone") == "안" and str(item.get("region", "")).startswith("서울"):
-            # 서울시 공식 지도에 신속통합기획·모아타운 경계까지 있다 — 샘플에서 재개발닷컴과 29/29 일치
-            item["zoneSource"] = "서울시 공식 지도(신통·모아타운 포함)"
+def map_source(item: dict[str, Any]) -> str:
+    """공식 지도 '안'의 출처 이름."""
+    if "정비예정" in str(item.get("zoneType", "")) or "국토부" in str(item.get("zoneType", "")):
+        return "국토부 정비예정구역·정비구역 지도(브이월드)"
+    if str(item.get("region", "")).startswith("서울"):
+        # 서울시 공식 지도에 신속통합기획·모아타운 경계까지 있다 — 샘플에서 재개발닷컴과 29/29 일치
+        return "서울시 공식 지도(신통·모아타운 포함)"
+    return "공식 지도"
+
+
+def apply_jaegebal(item: dict[str, Any], result: dict[str, Any] | None, landuse: list[str] | None = None) -> None:
+    """최종 구역 판정 — 2026-12-01 알파 규칙: 공공 데이터(공식 지도·토지이용계획)나 재개발닷컴 중 하나라도 '안'이면 '안'.
+    둘 다 없을 때만 '밖'. 재개발닷컴을 아직 못 봤으면 공식 지도 판정 그대로(확인 대기)."""
+    landuse = landuse or []
+    map_in = item.get("zone") == "안"
+    verdict = (result or {}).get("판정")
+    if verdict not in ("안", "밖"):
+        if map_in:
+            item["zoneSource"] = map_source(item)
+        elif landuse:
+            item.update({"zone": "안", "zoneStage": " · ".join(landuse)})
+            item["zoneSource"] = "토지이용계획(브이월드 공식) — 재개발닷컴 미확인"
         else:
             item["zoneSource"] = "공식 지도(재개발닷컴 미확인)"
         return
@@ -155,6 +169,12 @@ def apply_jaegebal(item: dict[str, Any], result: dict[str, Any] | None) -> None:
         item.update({"zone": "안", "zoneName": result.get("구역명") or result.get("구역이름", ""),
                      "zoneType": result.get("유형", ""), "zoneStage": result.get("단계", "")})
         item["stageClass"], item["buyWarning"] = classify_stage(item["zoneType"], item["zoneStage"])
+    elif map_in:  # 재개발닷컴엔 없지만 공식 지도가 '안' — 살린다
+        item["zoneSource"] = f"{map_source(item)} — 재개발닷컴엔 없음({result.get('확인일', '')})"
+    elif landuse:  # 재개발닷컴엔 없지만 토지이용계획에 재개발 지정 — 살린다
+        item.update({"zone": "안", "zoneName": "", "zoneType": "", "zoneStage": " · ".join(landuse), "stageClass": "",
+                     "buyWarning": ""})
+        item["zoneSource"] = f"토지이용계획(브이월드 공식) — 재개발닷컴엔 없음({result.get('확인일', '')})"
     else:
         item.update({"zone": "밖", "zoneName": "", "zoneType": "", "zoneStage": "", "stageClass": "", "buyWarning": ""})
 
@@ -304,8 +324,8 @@ def main() -> int:
     for row in read_csv(VILLA_CANDIDATES):
         item = villa_item(row)
         item["detail"] = villa_detail(details, row.get("매물번호", ""))
-        apply_jaegebal(item, jaegebal.get(str(row.get("매물번호", ""))))
         entries = (landuse.get(pnu_of(details.get(str(row.get("매물번호", ""))))) or {}).get("지정")
+        apply_jaegebal(item, jaegebal.get(str(row.get("매물번호", ""))), landuse_signals(entries) if entries else [])
         if early:
             item["earlyNear"] = early.signal(row.get("위도"), row.get("경도"))
         if entries is not None:  # 브이월드 토지이용계획: 재개발 관련 지정(공식) — 조회한 필지만
