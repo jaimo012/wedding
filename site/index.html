@@ -23,6 +23,7 @@
 <div class="toolbar" id="toolbar">
   <div class="toolbar-row">
     <nav class="tabs" role="tablist" aria-label="목록 종류">
+      <button class="tab" role="tab" data-tab="all" aria-selected="false">전체 <span class="tab-count" data-count="all">0</span></button>
       <button class="tab" role="tab" data-tab="villa" aria-selected="true">매매 <span class="tab-count" data-count="villa">0</span></button>
       <button class="tab" role="tab" data-tab="auction" aria-selected="false">경매 <span class="tab-count" data-count="auction">0</span></button>
       <button class="tab" role="tab" data-tab="fav" aria-selected="false">★ 관심 <span class="tab-count" data-count="fav">0</span></button>
@@ -43,13 +44,25 @@
     <div class="view-toggle" role="group" aria-label="보기 방식">
       <button class="btn ghost small" data-view="card" aria-pressed="true">카드</button>
       <button class="btn ghost small" data-view="table" aria-pressed="false">표</button>
+      <button class="btn ghost small" data-view="map" aria-pressed="false">지도</button>
     </div>
+  </div>
+  <div class="toolbar-row quick">
+    <label class="quick-field"><span>지역</span><select id="qRegion" aria-label="지역 선택"></select></label>
+    <label class="quick-field"><span>가격</span><select id="qPrice" aria-label="가격 구간"></select></label>
+    <label class="quick-field"><span>전용</span><select id="qArea" aria-label="전용면적 구간"></select></label>
   </div>
 
   <section class="filters" id="filters" hidden>
     <div class="filter-group">
       <h3>지역</h3>
       <div class="chips" id="regionChips"></div>
+    </div>
+    <div class="filter-group zone-picker">
+      <h3>정비구역</h3>
+      <input id="zoneQ" type="search" placeholder="구역 이름 검색 (예: 신림, 상계4, 가로주택)" autocomplete="off" aria-label="정비구역 이름 검색">
+      <div class="chips" id="zoneNameChips"></div>
+      <p class="zone-hint" id="zoneHint"></p>
     </div>
     <div class="filter-group">
       <h3>구역 판정</h3>
@@ -59,20 +72,26 @@
       <h3>1차 판정</h3>
       <div class="chips" id="verdictChips"></div>
     </div>
+    <div class="filter-group">
+      <h3>내 판단</h3>
+      <div class="chips" id="reviewChips"></div>
+    </div>
     <div class="filter-group grid">
       <label>가격 최소(억)<input id="priceMin" type="number" step="0.1" min="0" inputmode="decimal"></label>
       <label>가격 최대(억)<input id="priceMax" type="number" step="0.1" min="0" inputmode="decimal"></label>
       <label>전용 최소(㎡)<input id="areaMin" type="number" step="1" min="0" inputmode="numeric"></label>
+      <label>전용 최대(㎡)<input id="areaMax" type="number" step="1" min="0" inputmode="numeric"></label>
       <label>매각기일 최대(D-일)<input id="ddayMax" type="number" step="1" min="0" inputmode="numeric"></label>
     </div>
     <div class="filter-group toggles">
       <label class="switch"><input type="checkbox" id="onlyNew"><span>신규·변동만</span></label>
       <label class="switch"><input type="checkbox" id="hideFirst"><span>1층 빼기</span></label>
       <label class="switch"><input type="checkbox" id="onlyEarly"><span>초기 단계 구역만</span></label>
-      <label class="switch"><input type="checkbox" id="showHidden"><span>숨긴 것도 보기</span></label>
+      <label class="switch"><input type="checkbox" id="showHidden"><span>탈락한 것도 보기</span></label>
     </div>
     <div class="filter-actions">
       <button class="btn ghost" id="resetFilters">필터 초기화</button>
+      <button class="btn ghost" id="exportFeedback" type="button" title="검토·탈락 판단과 의견을 파일로 받아 Chatty 에게 준다">내 판단 내보내기</button>
     </div>
   </section>
 </div>
@@ -85,8 +104,13 @@
       <button class="btn ghost" id="exportFav">메모 포함 내보내기</button>
     </div>
   </div>
+  <div class="active-zones" id="activeZones" hidden></div>
   <p class="result-line" id="resultLine"></p>
   <div id="list" class="cards"></div>
+  <section class="map-wrap" id="mapWrap" hidden>
+    <div class="map-note"><span id="mapNote">지도 불러오는 중…</span><span class="legend" id="mapLegend"></span></div>
+    <div id="mapCanvas" class="map-canvas" role="region" aria-label="매물 지도"></div>
+  </section>
   <div class="more-wrap"><button class="btn ghost" id="more" type="button" hidden>더 보기</button></div>
   <div class="empty" id="empty" hidden>
     <p id="emptyText">조건에 맞는 후보가 없어.</p>
@@ -94,21 +118,12 @@
   </div>
 </main>
 
-<dialog id="noteDialog">
-  <form method="dialog" class="note-form">
-    <h3 id="noteTitle">메모</h3>
-    <textarea id="noteText" rows="5" placeholder="임장 메모, 중개사 통화 내용, 확인할 것…"></textarea>
-    <div class="note-actions">
-      <button class="btn ghost" value="cancel">닫기</button>
-      <button class="btn" value="save" id="noteSave">저장</button>
-    </div>
-  </form>
-</dialog>
+<dialog id="detail" class="detail" aria-labelledby="detailTitle"></dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <footer class="foot">
-  출처: 네이버부동산, 오늘의경매, 재개발닷컴, 서울시 도시계획사업 공간정보(OA-22712, 공공누리 4유형). 1차 자동 판정이며 최종 구역 판정은 재개발닷컴 지번 검색·구청 고시로 확인한다. 개인 열람용 요약이며 투자 권유가 아니다.
+  출처: 네이버부동산, 오늘의경매, 재개발닷컴, 서울시 도시계획사업 공간정보(OA-22712, 공공누리 4유형), 지도 © OpenStreetMap 기여자. 1차 자동 판정이며 최종 구역 판정은 재개발닷컴 지번 검색·구청 고시로 확인한다. 개인 열람용 요약이며 투자 권유가 아니다.
 </footer>
 <script src="app.js" defer></script>
 </body>

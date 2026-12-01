@@ -131,30 +131,84 @@ def classify_stage(zone_types: str, zone_stages: str) -> tuple[str, str]:
 
 
 STATE_PATH = VILLA_DIR / "state.json"
-STATE_COLUMNS = ("신규", "변동", "처음본날")
+STATE_COLUMNS = ("신규", "변동", "처음본날", "처음가격", "가격이력", "마지막확인")
+GONE_KEEP_DAYS = 30  # 내려간 매물 기록을 이 날수만큼 남긴다(관심 매물이 내려갔는지 보여 주려고)
 
 
-def apply_villa_state(rows: list[dict[str, Any]], today: str, state_path: Path = STATE_PATH) -> None:
-    """매물번호 기준으로 처음 본 매물은 '신규', 가격이 바뀐 매물은 '변동'을 적고 상태 파일을 갱신한다."""
+def _days_between(start: str, end: str) -> int | None:
+    from datetime import date
+
+    try:
+        return (date.fromisoformat(end[:10]) - date.fromisoformat(start[:10])).days
+    except ValueError:
+        return None
+
+
+def apply_villa_state(
+    rows: list[dict[str, Any]],
+    today: str,
+    state_path: Path = STATE_PATH,
+    candidate_keys: set[str] | None = None,
+) -> list[str]:
+    """매물번호 기준으로 살아 있는지·가격이 바뀌었는지 상태 파일과 대조한다. 오늘 내려간 후보 매물번호 목록을 돌려준다.
+
+    - 처음 본 매물: 신규 = Y.
+    - 가격이 바뀐 매물: 그날 '변동'을 적고, 가격이력에 [날짜, 가격]을 쌓는다(처음가격·이력은 계속 남는다).
+    - rows(latest — 못 받은 동은 이전 매물을 이어 붙인 것)에 없는 매물: '내려간날'을 적는다. 다시 올라오면 지운다.
+    - 내려간 지 GONE_KEEP_DAYS 를 넘긴 기록은 지운다.
+    - candidate_keys 가 오면 한 번이라도 후보였던 매물에 '후보' 표시를 남긴다(사이트에서 내려간 관심 매물을 보여 주려고).
+    """
     import json
 
     state: dict[str, Any] = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    seen: set[str] = set()
     for row in rows:
         key = str(row.get("매물번호") or "")
         if not key:
             continue
+        seen.add(key)
         price = row.get("가격(만원)")
-        previous = state.get(key)
-        if previous is None:
+        fresh = str(row.get("수집시각") or "")[:10] == today
+        entry = state.get(key)
+        if entry is None:
             row.update({"신규": "Y", "변동": "", "처음본날": today})
-            state[key] = {"처음본날": today, "가격": price, "마지막본날": today}
+            entry = state[key] = {"처음본날": today, "처음가격": price, "가격": price,
+                                  "가격이력": [[today, price]], "마지막본날": today}
+        else:
+            entry.setdefault("처음가격", entry.get("가격"))
+            entry.setdefault("가격이력", [[entry.get("처음본날", ""), entry.get("가격")]])
+            changed = str(entry.get("가격")) != str(price)
+            notes = [f"가격 {entry.get('가격')}→{price}"] if changed else []
+            if entry.pop("내려간날", None):
+                notes.append("다시 올라옴")
+            row.update({"신규": "", "변동": " · ".join(notes), "처음본날": entry.get("처음본날", "")})
+            if changed:
+                entry["가격이력"].append([today, price])
+                entry["가격"] = price
+            if fresh:
+                entry["마지막본날"] = today
+        entry.update({"지역": row.get("지역", ""), "동": row.get("동", ""), "건물명": row.get("건물명", ""),
+                      "전용㎡": row.get("전용㎡", "")})
+        if candidate_keys is not None and key in candidate_keys:
+            entry["후보"] = True
+        row["처음가격"] = entry.get("처음가격", "")
+        row["가격이력"] = "|".join(f"{d}:{p}" for d, p in entry["가격이력"])
+        row["마지막확인"] = entry.get("마지막본날", "")
+    gone_today: list[str] = []
+    for key in list(state):
+        if key in seen:
             continue
-        row["신규"] = ""
-        row["변동"] = f"가격 {previous.get('가격')}→{price}" if str(previous.get("가격")) != str(price) else ""
-        row["처음본날"] = previous.get("처음본날", "")
-        previous.update({"가격": price, "마지막본날": today})
+        entry = state[key]
+        if "내려간날" not in entry:
+            entry["내려간날"] = today
+            if entry.get("후보"):
+                gone_today.append(key)
+        age = _days_between(entry["내려간날"], today)
+        if age is not None and age > GONE_KEEP_DAYS:
+            del state[key]
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    return gone_today
 
 
 def tag_file(
@@ -172,7 +226,7 @@ def tag_file(
     if not rows:
         raise ValueError(f"행이 없다: {input_path}")
     out_fields = [c for c in STATE_COLUMNS] + fieldnames + [c for c in ZONE_COLUMNS if c not in fieldnames]
-    counts: dict[str, int] = {}
+    counts: dict[str, Any] = {}
     tagged: list[dict[str, Any]] = []
     for row in rows:
         row.update(apply_early_zones(judge_row(judge, row), row.get("동", ""), early_by_dong))
@@ -184,11 +238,14 @@ def tag_file(
             row["단계구분"], row["매수주의"] = "", ""
         counts[row["구역판정"]] = counts.get(row["구역판정"], 0) + 1
         tagged.append(row)
-    if track_state:
-        apply_villa_state(tagged, str(rows[0].get("수집시각") or "")[:10])
     candidates = [
         r for r in tagged if r.get("1차판정") != "탈락" and r["구역판정"] in CANDIDATE_VERDICTS
     ]
+    if track_state:
+        # 오늘 날짜 = 가장 최근 수집시각(이어 붙인 이전 매물은 수집시각이 예전 값이다)
+        today = max(str(r.get("수집시각") or "")[:10] for r in rows)
+        gone = apply_villa_state(tagged, today, candidate_keys={str(r.get("매물번호")) for r in candidates})
+        counts["내려간후보"] = len(gone)
     candidates.sort(key=lambda r: (r.get("신규") != "Y" and not r.get("변동"), STAGE_ORDER.get(r.get("단계구분", ""), 1),
                                    VERDICT_ORDER[r["구역판정"]], str(r.get("우선순위")), str(r.get("지역"))))
     counts["단계"] = {k or "미상": sum(1 for r in candidates if r.get("단계구분", "") == k) for k in STAGE_ORDER}

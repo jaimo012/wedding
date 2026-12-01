@@ -25,7 +25,7 @@ import random
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -226,15 +226,62 @@ def collect_dong(
 # ---------------------------------------------------------------------------
 # 저장
 # ---------------------------------------------------------------------------
-def write_outputs(rows: list[dict[str, Any]], dong_results: list[DongResult], run_stamp: str) -> Path:
-    """매물 CSV(+latest) 와 동별 수집 현황 CSV 를 남긴다."""
+CARRY_MAX_DAYS = 7  # 이 날수보다 오래 다시 확인 못 한 매물은 이어 붙이지 않는다
+
+
+def read_previous_latest(path: Path) -> list[dict[str, Any]]:
+    """지난번 latest.csv 를 읽는다. 없거나 깨졌으면 빈 목록."""
+    if not path.exists():
+        return []
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as file:
+            return list(csv.DictReader(file))
+    except (OSError, csv.Error) as error:
+        log.warning("이전 latest.csv 를 못 읽음 — 이어 붙이기 생략: %s", error)
+        return []
+
+
+def carry_over_rows(
+    rows: list[dict[str, Any]],
+    dong_results: list[DongResult],
+    previous_rows: list[dict[str, Any]],
+    today: date,
+    max_age_days: int = CARRY_MAX_DAYS,
+) -> tuple[list[dict[str, Any]], int]:
+    """오늘 끝까지 받은 동은 오늘 결과만 쓴다. 못 받은 동(429·쪽 상한·미도달)은 이전 매물을 이어 붙인다.
+
+    이렇게 해야 수집이 중간에 끊긴 날 그 동 매물이 '내려간 것'으로 잘못 잡히지 않는다.
+    이어 붙인 행은 수집시각이 예전 값 그대로라 화면에서 '며칠 전 확인'으로 보인다.
+    """
+    complete = {(r.area_name, r.dong_name) for r in dong_results if r.complete}
+    today_ids = {str(r.get("매물번호")) for r in rows}
+    kept: list[dict[str, Any]] = []
+    for row in previous_rows:
+        if (row.get("지역"), row.get("동")) in complete or str(row.get("매물번호")) in today_ids:
+            continue
+        try:
+            age = (today - date.fromisoformat(str(row.get("수집시각") or "")[:10])).days
+        except ValueError:
+            continue
+        if age <= max_age_days:
+            kept.append(row)
+    return rows + kept, len(kept)
+
+
+def write_outputs(
+    rows: list[dict[str, Any]],
+    dong_results: list[DongResult],
+    run_stamp: str,
+    latest_rows: list[dict[str, Any]] | None = None,
+) -> Path:
+    """이번 수집 CSV, latest.csv(못 받은 동은 이전 매물 이어 붙임), 동별 수집 현황 CSV 를 남긴다."""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     output_path = OUTPUT_DIR / f"villa_{run_stamp}.csv"
-    for path in (output_path, OUTPUT_DIR / "latest.csv"):
+    for path, data in ((output_path, rows), (OUTPUT_DIR / "latest.csv", rows if latest_rows is None else latest_rows)):
         with path.open("w", encoding="utf-8-sig", newline="") as file:
-            writer = csv.DictWriter(file, fieldnames=list(VILLA_COLUMNS))
+            writer = csv.DictWriter(file, fieldnames=list(VILLA_COLUMNS), extrasaction="ignore")
             writer.writeheader()
-            writer.writerows(rows)
+            writer.writerows(data)
     with (OUTPUT_DIR / f"coverage_{run_stamp}.csv").open("w", encoding="utf-8-sig", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(["지역", "동", "동코드", "매물수", "쪽수", "완전수집", "종료사유"])
@@ -309,7 +356,11 @@ def main(argv: list[str] | None = None) -> int:
             if area_index < len(targets) - 1:
                 time.sleep(AREA_REST_SEC)
 
-    output_path = write_outputs(rows, dong_results, run_stamp)
+    previous_rows = read_previous_latest(OUTPUT_DIR / "latest.csv")
+    latest_rows, carried = carry_over_rows(rows, dong_results, previous_rows, now.date())
+    if carried:
+        log.warning("[이어 붙임] 끝까지 못 받은 동의 이전 매물 %d건을 latest 에 남김(최대 %d일)", carried, CARRY_MAX_DAYS)
+    output_path = write_outputs(rows, dong_results, run_stamp, latest_rows)
     verdict_counts: dict[str, int] = {}
     for row in rows:
         verdict_counts[row["1차판정"]] = verdict_counts.get(row["1차판정"], 0) + 1

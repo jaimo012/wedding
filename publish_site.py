@@ -24,6 +24,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 WEB_DIR = PROJECT_ROOT / "web"
 SITE_DIR = PROJECT_ROOT / "site"
 VILLA_CANDIDATES = PROJECT_ROOT / "data" / "villa" / "candidates_latest.csv"
+VILLA_STATE = PROJECT_ROOT / "data" / "villa" / "state.json"
+GONE_KEEP_DAYS = 30
 AUCTION_DIR = PROJECT_ROOT / "data" / "auction"
 WEB_FILES = ("index.html", "style.css", "app.js")
 SAFE_LINK = re.compile(r"^https://[\w.-]+/")
@@ -93,7 +95,56 @@ def villa_item(row: dict[str, str]) -> dict[str, Any]:
         "buyWarning": row.get("매수주의", ""),
         "early": row.get("같은동 초기구역", ""),
         "link": safe_link(row.get("링크", "")),
+        "firstPrice": to_number(row.get("처음가격")),
+        "priceHistory": parse_price_history(row.get("가격이력", "")),
+        "lastSeen": row.get("마지막확인", "") or str(row.get("수집시각", ""))[:10],
     }
+
+
+def parse_price_history(text: str) -> list[list[Any]]:
+    """'2026-12-01:58000|2026-12-05:56000' → [["2026-12-01", 58000], ["2026-12-05", 56000]]."""
+    history: list[list[Any]] = []
+    for part in (text or "").split("|"):
+        day, _, price = part.partition(":")
+        if day and to_number(price) is not None:
+            history.append([day, to_number(price)])
+    return history
+
+
+def gone_villa_items(state_path: Path, today: date, keep_days: int = GONE_KEEP_DAYS) -> list[dict[str, Any]]:
+    """한 번이라도 후보였다가 최근 keep_days 안에 목록에서 사라진 매물(관심 탭에서 '내려감'으로 보여 준다)."""
+    if not state_path.exists():
+        return []
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    items: list[dict[str, Any]] = []
+    for key, entry in state.items():
+        gone = str(entry.get("내려간날") or "")
+        if not entry.get("후보") or not gone:
+            continue
+        try:
+            if (today - date.fromisoformat(gone)).days > keep_days:
+                continue
+        except ValueError:
+            continue
+        items.append({
+            "id": f"v:{key}",
+            "kind": "villa",
+            "gone": gone,
+            "region": entry.get("지역", ""),
+            "dong": entry.get("동", ""),
+            "title": f"{entry.get('동', '')} {entry.get('건물명', '')}".strip(),
+            "priceManwon": to_number(entry.get("가격")),
+            "firstPrice": to_number(entry.get("처음가격")),
+            "areaSqm": to_number(entry.get("전용㎡")),
+            "firstSeen": entry.get("처음본날", ""),
+            "lastSeen": entry.get("마지막본날", ""),
+            "priceHistory": [[d, to_number(p)] for d, p in entry.get("가격이력", []) if to_number(p) is not None],
+            "link": f"https://fin.land.naver.com/articles/{key}" if str(key).isdigit() else "",
+        })
+    return items
 
 
 def auction_item(row: dict[str, str]) -> dict[str, Any]:
@@ -138,18 +189,21 @@ def main() -> int:
         return 1
     villa = [villa_item(r) for r in read_csv(VILLA_CANDIDATES)]
     auction = [auction_item(r) for r in read_csv(latest_auction_candidates())]
+    live_ids = {item["id"] for item in villa}
+    gone = [g for g in gone_villa_items(VILLA_STATE, date.today()) if g["id"] not in live_ids]
     data = {
         "updated": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "today": date.today().isoformat(),
         "villa": villa,
         "auction": auction,
+        "gone": gone,
     }
     SITE_DIR.mkdir(parents=True, exist_ok=True)
     for name in WEB_FILES:
         shutil.copyfile(WEB_DIR / name, SITE_DIR / name)
     (SITE_DIR / "data.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (SITE_DIR / ".nojekyll").write_text("", encoding="utf-8")
-    print(f"[사이트] {SITE_DIR} — 매매 {len(villa)}건, 경매 {len(auction)}건")
+    print(f"[사이트] {SITE_DIR} — 매매 {len(villa)}건, 경매 {len(auction)}건, 최근 내려간 매매 {len(gone)}건")
     return 0
 
 

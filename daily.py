@@ -87,6 +87,17 @@ def early_zones_stale() -> bool:
     return age_days > EARLY_ZONES_MAX_AGE_DAYS
 
 
+def gone_villa_today(today: date) -> list[dict[str, Any]]:
+    """오늘 목록에서 사라진(내려간) 후보 매물 — 상태 파일의 '내려간날'이 오늘인 것."""
+    state_path = PROJECT_ROOT / "data" / "villa" / "state.json"
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    except (OSError, json.JSONDecodeError):
+        return []
+    return [{"매물번호": key, **{k: entry.get(k, "") for k in ("지역", "동", "건물명", "가격", "처음가격", "처음본날")}}
+            for key, entry in state.items() if entry.get("후보") and entry.get("내려간날") == today.isoformat()]
+
+
 def main() -> int:
     """전체 흐름을 돌리고 요약 JSON 을 쓴다. 항상 0 을 돌려준다(실패는 요약에 기록)."""
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
@@ -120,6 +131,7 @@ def main() -> int:
             "후보수": len(villa_candidates),
             "신규": [r for r in villa_candidates if r.get("신규") == "Y"],
             "가격변동": [r for r in villa_candidates if r.get("변동")],
+            "오늘내려간후보": gone_villa_today(today),
         },
         "경매": {
             "후보수": len(auction_candidates),

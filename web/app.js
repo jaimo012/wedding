@@ -1,25 +1,46 @@
-/* 재개발 빌라 후보 보드 — data.json 을 읽어 검색·필터·정렬·관심·메모·숨김을 한다.
-   관심·메모·숨김·필터는 이 브라우저(localStorage)에만 저장된다. 외부 자료 글자는 모두 textContent 로 넣는다. */
+/* 재개발 빌라 후보 보드 — data.json 을 읽어 검색·필터·정렬·관심·판단(검토/탈락)·의견·지도·상세 패널을 보여 준다.
+   관심·판단·의견·필터는 이 브라우저(localStorage)에만 저장된다. 외부 자료 글자는 모두 textContent 로 넣는다. */
 (() => {
   "use strict";
 
-  const STORE = { fav: "wd.fav.v1", hidden: "wd.hidden.v1", notes: "wd.notes.v1", ui: "wd.ui.v1" };
+  const STORE = { fav: "wd.fav.v1", hidden: "wd.hidden.v1", notes: "wd.notes.v1", ui: "wd.ui.v1", review: "wd.review.v1" };
   const ZONE_ORDER = ["안", "경계", "초기구역 같은 동", "재개발닷컴 확인", "밖"];
   const VERDICT_ORDER = ["통과", "권리확인", "보류"];
+  const DECISIONS = ["미정", "검토", "탈락"];
+  const REASONS = ["가격", "면적·구조", "층·엘베", "1층 용도(상가·식당)", "언덕·경사", "노후·하자", "구역·단계", "역·교통", "세입자·입주일", "권리관계", "주변 환경", "기타"];
   const DAY_MS = 86400000;
   const PAGE_SIZE = 60; // 한 번에 그리는 개수 — 수천 건을 한꺼번에 그리면 휴대폰이 느려진다
+  const JAEGEBAL_HOME = "https://jaegebal.com/";
+  // 구간은 [아래, 위) — 4억은 '4~5억'에만 들어간다.
+  const PRICE_BANDS = [["3억 미만", 0, 30000], ["3~4억", 30000, 40000], ["4~5억", 40000, 50000], ["5~6억", 50000, 60000], ["6억 이상", 60000, Infinity]];
+  const AREA_BANDS = [["50㎡ 미만", 0, 50], ["50~60㎡", 50, 60], ["60~70㎡", 60, 70], ["70~85㎡", 70, 85], ["85㎡ 이상", 85, Infinity]];
+  const ZONE_COLOR = { "안": "#10a36b", "경계": "#e0a100", "초기구역 같은 동": "#4f6bff", "재개발닷컴 확인": "#8c94a8" };
+  const LEAFLET = {
+    css: "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css", cssSri: "sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=",
+    js: "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js", jsSri: "sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=",
+  };
 
   const $ = (sel) => document.querySelector(sel);
   const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
   const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 저장 공간 없음 — 무시 */ } };
+  const todayText = () => new Date().toISOString().slice(0, 10);
 
   const fav = load(STORE.fav, {});
-  const hidden = load(STORE.hidden, {});
   const notes = load(STORE.notes, {});
-  const defaults = { tab: "villa", q: "", regions: [], zones: [], verdicts: [], priceMin: "", priceMax: "", areaMin: "",
-    ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false, showHidden: false, sort: "smart", view: "card" };
+  const review = load(STORE.review, {});
+  // 예전 '숨기기'는 '탈락'으로 옮긴다.
+  const legacyHidden = load(STORE.hidden, {});
+  if (Object.keys(legacyHidden).length) {
+    for (const [id, at] of Object.entries(legacyHidden)) if (!review[id]) review[id] = { state: "탈락", reasons: [], at: typeof at === "string" ? at : todayText() };
+    save(STORE.review, review);
+    try { localStorage.removeItem(STORE.hidden); } catch { /* 무시 */ }
+  }
+  const defaults = { tab: "villa", q: "", regions: [], zoneNames: [], zones: [], verdicts: [], reviews: [], priceMin: "", priceMax: "",
+    areaMin: "", areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false,
+    showHidden: false, sort: "smart", view: "card" };
   const ui = Object.assign({}, defaults, load(STORE.ui, {}));
-  let data = { villa: [], auction: [], today: "", updated: "" };
+  for (const key of ["regions", "zoneNames", "zones", "verdicts", "reviews"]) ui[key] = Array.isArray(ui[key]) ? [...ui[key]] : [];
+  let data = { villa: [], auction: [], gone: [], today: "", updated: "" };
 
   /* ---------- 도우미 ---------- */
   function el(tag, attrs = {}, ...children) {
@@ -44,6 +65,7 @@
     if (eok && rest) return `${eok}억 ${rest.toLocaleString()}만`;
     return eok ? `${eok}억` : `${rest.toLocaleString()}만`;
   }
+  const priceText = (item) => (item.kind === "auction" ? manwonLabel(item.lowest / 10000) : (item.priceLabel || manwonLabel(item.priceManwon)));
   function dday(dateText) {
     if (!dateText || !data.today) return null;
     return Math.round((new Date(dateText) - new Date(data.today)) / DAY_MS);
@@ -51,31 +73,121 @@
   function toast(message) {
     const node = $("#toast");
     node.textContent = message; node.hidden = false;
-    clearTimeout(toast.timer); toast.timer = setTimeout(() => { node.hidden = true; }, 2200);
+    clearTimeout(toast.timer); toast.timer = setTimeout(() => { node.hidden = true; }, 2600);
   }
   function persistUi() { save(STORE.ui, ui); }
+  const shortRegion = (region) => String(region || "").replace(/^(서울시|서울특별시|경기도)\s*/, "");
+  const decisionOf = (item) => review[item.id]?.state || "미정";
+  const isDropped = (item) => decisionOf(item) === "탈락";
+
+  /* ---------- 가격 이력 ---------- */
+  function priceDelta(item) {
+    const history = item.priceHistory || [];
+    if (history.length < 2) return null;
+    return history[history.length - 1][1] - history[0][1];
+  }
+  function deltaBadge(item) {
+    const delta = priceDelta(item);
+    if (!delta) return null;
+    return el("span", { class: `badge ${delta < 0 ? "good" : "bad"}`, title: "처음 본 가격 대비", text: `${delta < 0 ? "↓" : "↑"} ${manwonLabel(Math.abs(delta))}` });
+  }
+  const historyLine = (item) => (item.priceHistory || []).map(([day, price]) => `${manwonLabel(price)}(${String(day).slice(5)})`).join(" → ");
+  function staleNote(item) {
+    if (item.gone || item.kind !== "villa" || !item.lastSeen || !data.today || item.lastSeen >= data.today) return null;
+    return `마지막 확인 ${item.lastSeen} — 이 동은 최근 수집이 끝까지 안 돼서 예전 정보야`;
+  }
+
+  /* ---------- 재개발닷컴 링크 ---------- */
+  // 재개발닷컴은 검색 결과를 주소(URL)로 바로 열 수 없다(검색창 자동완성으로만 구역 페이지로 간다).
+  // 그래서 링크를 누르면 첫 화면을 새 탭으로 열고, 검색창에 붙여 넣을 주소를 클립보드에 복사한다.
+  function jaegebalTerm(item) {
+    if (item.kind === "auction") {
+      const text = String(item.title || "");
+      const lot = text.match(/([가-힣0-9]+(?:동|가|리))\s+(산\s?\d+(?:-\d+)?|\d+(?:-\d+)?)/);
+      if (lot) return `${lot[1]} ${lot[2]}`;
+      return text.split(",")[0].replace(/^(서울특별시|서울시|경기도)\s+(\S+[시군]\s+)?\S+[구시군]\s+/, "").trim();
+    }
+    return item.dong || ""; // 매매는 네이버가 지번을 가려서 동까지만 안다
+  }
+  function jaegebalLink(item, label = "재개발닷컴") {
+    const term = jaegebalTerm(item);
+    return el("a", {
+      href: JAEGEBAL_HOME, target: "_blank", rel: "noopener", text: label,
+      title: term ? `'${term}' 을 복사하고 재개발닷컴을 열어` : "재개발닷컴 열기",
+      onclick: () => {
+        if (!term) return;
+        const done = () => toast(`'${term}' 복사했어 — 재개발닷컴 검색창에 붙여 넣어${item.kind === "villa" ? " (매매는 지번이 가려져 동까지만)" : ""}`);
+        if (navigator.clipboard) navigator.clipboard.writeText(term).then(done, () => toast(`재개발닷컴에서 '${term}' 검색해`));
+        else toast(`재개발닷컴에서 '${term}' 검색해`);
+      },
+    });
+  }
+  function itemLinks(item) {
+    // 기본 링크: 매매 = 네이버 매물 + 재개발닷컴, 경매 = 재개발닷컴만(알파 지정 2026-12-01).
+    const links = [];
+    if (item.kind === "villa") {
+      const naver = safeUrl(item.link);
+      if (naver) links.push(el("a", { href: naver, target: "_blank", rel: "noopener", text: "네이버 매물" }));
+    }
+    links.push(jaegebalLink(item));
+    return links;
+  }
+
+  /* ---------- 정비구역 이름 ---------- */
+  // 한 매물에 구역이 여럿이면 " / " 로 이어져 온다(예: "신림4구역 / 신림재정비촉진지구"). 나눠서 중복을 뺀다.
+  const splitParts = (text) => [...new Set(String(text || "").split(" / ").map((part) => part.trim()).filter(Boolean))];
+  function zonesOf(item) {
+    if (!item._zones) item._zones = [...new Set([...splitParts(item.zoneName), ...splitParts(item.early)])];
+    return item._zones;
+  }
+  const inPickedZone = (item) => zonesOf(item).some((name) => ui.zoneNames.includes(name));
+  function focusZone(name) {
+    if ($("#detail").open) $("#detail").close();
+    ui.zoneNames = [name];
+    refresh();
+    const top = $("#main").getBoundingClientRect().top + scrollY - $("#toolbar").offsetHeight;
+    scrollTo({ top: Math.max(0, top), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    toast(`'${name}' 매물만 보는 중`);
+  }
+  function zoneButtons(text) {
+    return splitParts(text).flatMap((name, index) => [index ? " / " : null,
+      el("button", { class: "zone-link", type: "button", title: "이 구역 매물만 보기", onclick: () => focusZone(name) }, name)]);
+  }
 
   /* ---------- 필터 ---------- */
   function allItems() { return [...data.villa, ...data.auction]; }
+  function findItem(id) { return allItems().find((i) => i.id === id) || data.gone.find((i) => i.id === id) || null; }
   function baseItems() {
-    if (ui.tab === "fav") return allItems().filter((item) => fav[item.id]);
+    if (ui.tab === "fav") return [...allItems(), ...data.gone].filter((item) => fav[item.id]);
+    if (ui.tab === "all") return allItems();
     return data[ui.tab] || [];
   }
+  function inBand(bands, label, value) {
+    const band = bands.find((b) => b[0] === label);
+    if (!band) return true; // 모르는 구간 이름(예전 저장값)은 거르지 않는다
+    return value !== null && value !== undefined && value >= band[1] && value < band[2];
+  }
   function matches(item) {
-    if (!ui.showHidden && hidden[item.id] && ui.tab !== "fav") return false;
+    const decision = decisionOf(item);
+    if (decision === "탈락" && !ui.showHidden && ui.tab !== "fav" && !ui.reviews.includes("탈락")) return false;
+    if (ui.reviews.length && !ui.reviews.includes(decision)) return false;
     const q = ui.q.trim().toLowerCase();
     if (q) {
       const hay = [item.region, item.dong, item.title, item.zoneName, item.early, item.caseNo, item.court, item.feature,
-        (item.tags || []).join(" "), (item.specialTags || []).join(" "), notes[item.id]].join(" ").toLowerCase();
+        (item.tags || []).join(" "), (item.specialTags || []).join(" "), notes[item.id], (review[item.id]?.reasons || []).join(" ")].join(" ").toLowerCase();
       if (!q.split(/\s+/).every((word) => hay.includes(word))) return false;
     }
     if (ui.regions.length && !ui.regions.includes(item.region)) return false;
+    if (ui.zoneNames.length && !inPickedZone(item)) return false;
     if (ui.zones.length && item.kind === "villa" && !ui.zones.includes(item.zone)) return false;
     if (ui.verdicts.length && !ui.verdicts.includes(item.verdict)) return false;
     const price = item.priceManwon;
-    if (ui.priceMin !== "" && (price === null || price < Number(ui.priceMin) * 10000)) return false;
-    if (ui.priceMax !== "" && (price === null || price > Number(ui.priceMax) * 10000)) return false;
-    if (ui.areaMin !== "" && (item.areaSqm === null || item.areaSqm < Number(ui.areaMin))) return false;
+    if (ui.priceMin !== "" && (price === null || price === undefined || price < Number(ui.priceMin) * 10000)) return false;
+    if (ui.priceMax !== "" && (price === null || price === undefined || price > Number(ui.priceMax) * 10000)) return false;
+    if (ui.areaMin !== "" && (item.areaSqm === null || item.areaSqm === undefined || item.areaSqm < Number(ui.areaMin))) return false;
+    if (ui.areaMax !== "" && (item.areaSqm === null || item.areaSqm === undefined || item.areaSqm > Number(ui.areaMax))) return false;
+    if (ui.priceBand && !inBand(PRICE_BANDS, ui.priceBand, price)) return false;
+    if (ui.areaBand && !inBand(AREA_BANDS, ui.areaBand, item.areaSqm)) return false;
     if (ui.ddayMax !== "" && item.kind === "auction") {
       const left = dday(item.saleDate);
       if (left === null || left > Number(ui.ddayMax)) return false;
@@ -91,10 +203,10 @@
     const stage = STAGE_RANK[item.stageClass || ""] ?? 1;
     if (item.kind === "villa") {
       const zone = ZONE_ORDER.indexOf(item.zone), verdict = VERDICT_ORDER.indexOf(item.verdict);
-      return [fresh, stage, zone < 0 ? 9 : zone, verdict < 0 ? 9 : verdict];
+      return [item.gone ? 1 : 0, fresh, stage, zone < 0 ? 9 : zone, verdict < 0 ? 9 : verdict];
     }
     const verdict = VERDICT_ORDER.indexOf(item.verdict);
-    return [fresh, item.early ? 0 : 1, 2, verdict < 0 ? 9 : verdict];
+    return [0, fresh, item.early ? 0 : 1, 2, verdict < 0 ? 9 : verdict];
   }
   function sortItems(items) {
     const by = {
@@ -117,7 +229,7 @@
   }
   function countBy(items, key) {
     const counts = new Map();
-    for (const item of items) { const value = item[key]; if (value) counts.set(value, (counts.get(value) || 0) + 1); }
+    for (const item of items) { const value = typeof key === "function" ? key(item) : item[key]; if (value) counts.set(value, (counts.get(value) || 0) + 1); }
     return counts;
   }
   function toggleIn(list, value) { const i = list.indexOf(value); if (i >= 0) list.splice(i, 1); else list.push(value); }
@@ -129,11 +241,121 @@
     buildChips($("#zoneChips"), zones, ui.zones, (v) => { toggleIn(ui.zones, v); refresh(); });
     const verdicts = [...countBy(items, "verdict")].sort((a, b) => VERDICT_ORDER.indexOf(a[0]) - VERDICT_ORDER.indexOf(b[0]));
     buildChips($("#verdictChips"), verdicts, ui.verdicts, (v) => { toggleIn(ui.verdicts, v); refresh(); });
-    const active = ui.regions.length + ui.zones.length + ui.verdicts.length +
-      ["priceMin", "priceMax", "areaMin", "ddayMax"].filter((k) => ui[k] !== "").length +
+    const decisions = countBy(items, decisionOf);
+    buildChips($("#reviewChips"), DECISIONS.map((d) => [d, decisions.get(d) || 0]), ui.reviews, (v) => { toggleIn(ui.reviews, v); refresh(); });
+    renderZonePicker();
+    renderQuick(items);
+    const active = ui.regions.length + ui.zoneNames.length + ui.zones.length + ui.verdicts.length + ui.reviews.length +
+      ["priceMin", "priceMax", "areaMin", "areaMax", "ddayMax", "priceBand", "areaBand"].filter((k) => ui[k] !== "").length +
       ["onlyNew", "hideFirst", "onlyEarly", "showHidden"].filter((k) => ui[k]).length;
     $("#filterBadge").hidden = active === 0;
     $("#filterBadge").textContent = active;
+  }
+
+  /* ---------- 빠른 선택(지역·가격·전용) ---------- */
+  function fillSelect(select, options, current) {
+    select.replaceChildren(...options.map(([value, label]) => el("option", { value, text: label })));
+    select.value = current;
+  }
+  function renderQuick(items) {
+    const regionCounts = countBy(items, "region");
+    for (const region of ui.regions) if (!regionCounts.has(region)) regionCounts.set(region, 0);
+    const regions = [...regionCounts].sort((a, b) => a[0].localeCompare(b[0], "ko"));
+    const regionOptions = [["", `지역 전체 (${items.length})`], ...regions.map(([r, n]) => [r, `${shortRegion(r)} (${n})`])];
+    if (ui.regions.length > 1) regionOptions.splice(1, 0, ["__multi", `${ui.regions.length}개 지역 고름`]);
+    fillSelect($("#qRegion"), regionOptions, ui.regions.length > 1 ? "__multi" : (ui.regions[0] || ""));
+    const bandOptions = (bands, allLabel, value) => [["", allLabel],
+      ...bands.map(([label, low, high]) => [label, `${label} (${items.filter((i) => { const v = value(i); return v !== null && v !== undefined && v >= low && v < high; }).length})`])];
+    fillSelect($("#qPrice"), bandOptions(PRICE_BANDS, "가격 전체", (i) => i.priceManwon), ui.priceBand);
+    fillSelect($("#qArea"), bandOptions(AREA_BANDS, "전용 전체", (i) => i.areaSqm), ui.areaBand);
+  }
+
+  /* ---------- 정비구역 고르기 ---------- */
+  let zoneQuery = "";
+  function renderZonePicker() {
+    // 지역을 골라 뒀으면 그 지역 매물의 구역만 보여 준다.
+    const items = baseItems().filter((item) => !ui.regions.length || ui.regions.includes(item.region));
+    const counts = new Map(), official = new Set();
+    for (const item of items) {
+      for (const name of zonesOf(item)) counts.set(name, (counts.get(name) || 0) + 1);
+      for (const name of splitParts(item.zoneName)) official.add(name);
+    }
+    const words = zoneQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const pool = [...counts]
+      .filter(([name]) => !ui.zoneNames.includes(name) && words.every((word) => name.toLowerCase().includes(word)))
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko"));
+    const shown = pool.slice(0, words.length ? 80 : 30);
+    const chip = (name, count, on) => el("button", {
+      class: `chip${official.has(name) ? "" : " early"}`, type: "button", "aria-pressed": String(on),
+      title: official.has(name) ? "구역 지도상 이 구역 안·경계 매물" : "같은 동에 있는 초기 구역 — 매물이 구역 안이라는 뜻은 아님",
+      onclick: () => { toggleIn(ui.zoneNames, name); refresh(); },
+    }, name, el("span", { class: "n", text: count }), on ? el("span", { class: "x", text: "✕" }) : null);
+    $("#zoneNameChips").replaceChildren(
+      ...ui.zoneNames.map((name) => chip(name, counts.get(name) || 0, true)),
+      ...shown.map(([name, count]) => chip(name, count, false)));
+    let hint;
+    if (!counts.size) hint = "이 목록엔 구역 정보가 붙은 매물이 없어.";
+    else if (!pool.length && words.length) hint = `'${zoneQuery.trim()}' 이 들어간 구역이 없어.`;
+    else hint = `구역 ${counts.size}개${ui.regions.length ? "(고른 지역 안)" : ""} 중 매물 많은 순 ${shown.length}개` +
+      `${pool.length > shown.length ? " — 나머지는 이름으로 검색" : ""}. 점선 칩은 '같은 동 초기 구역'이라 매물이 구역 안이라는 뜻은 아니야.`;
+    $("#zoneHint").textContent = hint;
+  }
+  function renderActiveZones() {
+    const bar = $("#activeZones");
+    bar.hidden = ui.zoneNames.length === 0;
+    if (bar.hidden) return;
+    const count = (list) => list.filter(inPickedZone).length;
+    bar.replaceChildren(...[
+      el("span", { class: "label", text: "구역으로 보는 중" }),
+      ...ui.zoneNames.map((name) => el("button", {
+        class: "chip", type: "button", "aria-pressed": "true", title: "이 구역 빼기",
+        onclick: () => { toggleIn(ui.zoneNames, name); refresh(); },
+      }, name, el("span", { class: "x", text: "✕" }))),
+      el("span", { class: "zone-sum", text: `전체 매매 ${count(data.villa)} · 경매 ${count(data.auction)}` }),
+      ui.zoneNames.length > 1 ? el("button", { class: "btn ghost small", type: "button", onclick: () => { ui.zoneNames = []; refresh(); } }, "모두 풀기") : null,
+    ].filter(Boolean));
+  }
+
+  /* ---------- 판단(검토·탈락)·의견 ---------- */
+  function setDecision(item, state) {
+    const entry = review[item.id] || { reasons: [] };
+    if (!state || entry.state === state) entry.state = ""; else entry.state = state;
+    Object.assign(entry, { at: todayText(), title: item.title, kind: item.kind });
+    if (!entry.state && !(entry.reasons || []).length) delete review[item.id]; else review[item.id] = entry;
+    save(STORE.review, review);
+    toast(entry.state === "탈락" ? "탈락으로 뺐어 — 필터 '탈락한 것도 보기'로 다시 볼 수 있어" : entry.state === "검토" ? "검토할 것으로 표시했어" : "판단을 지웠어");
+  }
+  function toggleReason(item, reason) {
+    const entry = review[item.id] || { state: "", reasons: [] };
+    entry.reasons = entry.reasons || [];
+    toggleIn(entry.reasons, reason);
+    Object.assign(entry, { at: todayText(), title: item.title, kind: item.kind });
+    if (!entry.state && !entry.reasons.length) delete review[item.id]; else review[item.id] = entry;
+    save(STORE.review, review);
+  }
+  function decisionBadge(item) {
+    const state = decisionOf(item);
+    if (state === "미정") return null;
+    return el("span", { class: `badge ${state === "탈락" ? "bad" : "pick"}`, text: state === "탈락" ? "내 판단: 탈락" : "내 판단: 검토" });
+  }
+  function exportFeedback() {
+    const ids = new Set([...Object.keys(review), ...Object.keys(notes)]);
+    const rows = [...ids].map((id) => {
+      const item = findItem(id) || {}, entry = review[id] || {};
+      return {
+        id, kind: item.kind || entry.kind || "", title: item.title || entry.title || "", region: item.region || "",
+        price: item.priceManwon ?? null, areaSqm: item.areaSqm ?? null, floor: item.floor || item.floorNo || "",
+        zone: item.zone || "", zoneName: item.zoneName || "", stageClass: item.stageClass || "", early: item.early || "",
+        autoVerdict: item.verdict || "", decision: entry.state || "", reasons: entry.reasons || [], note: notes[id] || "",
+        at: entry.at || "", link: item.link || "", stillListed: Boolean(item.id) && !item.gone,
+      };
+    });
+    if (!rows.length) { toast("아직 남긴 판단·의견이 없어"); return; }
+    const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), count: rows.length, feedback: rows }, null, 1)], { type: "application/json" });
+    const link = el("a", { href: URL.createObjectURL(blob), download: `wedding_feedback_${data.today || todayText()}.json` });
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+    toast(`판단·의견 ${rows.length}건 파일로 받았어 — Chatty 한테 주면 기준에 반영할게`);
   }
 
   /* ---------- 카드 ---------- */
@@ -146,24 +368,28 @@
     const cls = { "통과": "good", "권리확인": "warn", "보류": "" }[item.verdict] ?? "";
     return item.verdict ? el("span", { class: `badge ${cls}`, text: item.verdict }) : null;
   }
-  function linkButtons(item) {
-    const links = [];
-    const add = (label, url) => { const safe = safeUrl(url); if (safe) links.push(el("a", { href: safe, target: "_blank", rel: "noopener", text: label })); };
-    if (item.kind === "villa") {
-      add("네이버 원문", item.link);
-      if (item.lat && item.lng) {
-        add("지도", `https://map.kakao.com/link/map/${encodeURIComponent(item.title || "매물")},${item.lat},${item.lng}`);
-        add("로드뷰", `https://map.kakao.com/link/roadview/${item.lat},${item.lng}`);
-      }
-    } else {
-      const query = (item.title || "").replace(/\(.*?\)/g, "").split(",")[0].trim();
-      add("지도·로드뷰", `https://map.kakao.com/?q=${encodeURIComponent(query)}`);
-      add("오늘의경매", "https://www.today77.com/main/main.php");
+  const stageBadge = (item) => (item.stageClass ? el("span", { class: `badge ${item.stageClass === "초기" ? "good" : item.stageClass === "후기" ? "bad" : "warn"}`, text: `${item.stageClass} 단계` }) : null);
+  function topBadges(item) {
+    if (item.kind === "auction") {
+      const left = dday(item.saleDate);
+      return [el("span", { class: "badge", text: "경매" }), item.isNew ? el("span", { class: "badge new", text: "NEW" }) : null,
+        item.change ? el("span", { class: "badge change", text: item.change }) : null,
+        left === null ? null : el("span", { class: `badge ${left <= 14 ? "bad" : ""}`, text: left >= 0 ? `D-${left}` : "지남" }),
+        verdictBadge(item), zoneBadge(item), decisionBadge(item)];
     }
-    add("재개발닷컴", "https://jaegebal.com/");
-    links.push(el("button", { type: "button", text: notes[item.id] ? "메모 수정" : "메모", onclick: () => openNote(item) }));
-    links.push(el("button", { type: "button", text: hidden[item.id] ? "다시 보이기" : "숨기기", onclick: () => toggleHidden(item) }));
-    return el("div", { class: "links" }, links);
+    return [el("span", { class: "badge", text: "매매" }),
+      item.gone ? el("span", { class: "badge bad", text: `내려감 ${String(item.gone).slice(5)}` }) : null,
+      item.isNew ? el("span", { class: "badge new", text: "NEW" }) : null,
+      item.change ? el("span", { class: "badge change", text: item.change }) : null,
+      deltaBadge(item), zoneBadge(item), stageBadge(item), verdictBadge(item), decisionBadge(item)];
+  }
+  function cardActions(item) {
+    const state = decisionOf(item);
+    return el("div", { class: "links" },
+      itemLinks(item),
+      el("button", { type: "button", class: "detail-btn", text: "상세", onclick: () => openDetail(item) }),
+      el("button", { type: "button", "aria-pressed": String(state === "검토"), text: "검토", onclick: () => { setDecision(item, "검토"); refresh(); } }),
+      el("button", { type: "button", "aria-pressed": String(state === "탈락"), text: "탈락", onclick: () => { setDecision(item, "탈락"); refresh(); } }));
   }
   function starButton(item, mini = false) {
     const on = Boolean(fav[item.id]);
@@ -175,33 +401,34 @@
   }
   function villaCard(item) {
     const facts = el("div", { class: "facts" },
-      el("div", {}, el("span", { text: "전용 " }), item.areaSqm ? `${item.areaSqm}㎡ (${item.areaPyeong ?? "-"}평)` : "-"),
+      el("div", {}, el("span", { text: "전용 " }), item.areaSqm ? `${item.areaSqm}㎡${item.areaPyeong ? ` (${item.areaPyeong}평)` : ""}` : "-"),
       el("div", {}, el("span", { text: "층 " }), item.floor || "-"),
       item.direction ? el("div", {}, el("span", { text: "방향 " }), item.direction) : null,
       item.type ? el("div", {}, el("span", { text: "유형 " }), item.type) : null,
       item.confirmed ? el("div", {}, el("span", { text: "확인 " }), item.confirmed) : null,
     );
     const zoneLine = item.zoneName || item.early ? el("div", { class: "zone" },
-      item.zoneName ? el("div", {}, el("b", { text: "구역 " }), `${item.zoneName}${item.zoneStage ? ` · ${item.zoneStage}` : ""}${item.zoneType ? ` (${item.zoneType})` : ""}`) : null,
-      item.early ? el("div", {}, el("b", { text: "같은 동 초기 구역 " }), item.early) : null,
+      item.zoneName ? el("div", {}, el("b", { text: "구역 " }), zoneButtons(item.zoneName),
+        `${item.zoneStage ? ` · ${item.zoneStage}` : ""}${item.zoneType ? ` (${item.zoneType})` : ""}`) : null,
+      item.early ? el("div", {}, el("b", { text: "같은 동 초기 구역 " }), zoneButtons(item.early)) : null,
     ) : null;
+    const stale = staleNote(item);
     return [
-      el("div", { class: "card-top" }, item.isNew ? el("span", { class: "badge new", text: "NEW" }) : null,
-        item.change ? el("span", { class: "badge change", text: item.change }) : null, zoneBadge(item),
-        item.stageClass ? el("span", { class: `badge ${item.stageClass === "초기" ? "good" : item.stageClass === "후기" ? "bad" : "warn"}`, text: `${item.stageClass} 단계` }) : null,
-        verdictBadge(item)),
+      el("div", { class: "card-top" }, topBadges(item)),
       el("h3", { text: item.title || item.dong }),
       el("div", { class: "sub", text: item.region }),
-      el("div", { class: "price" }, item.priceLabel || manwonLabel(item.priceManwon)),
+      el("div", { class: "price" }, priceText(item)),
+      (item.priceHistory || []).length > 1 ? el("div", { class: "reason", text: `가격 이력 ${historyLine(item)}` }) : null,
       facts, zoneLine,
+      item.gone ? el("div", { class: "note warn-note", text: `${item.gone} 수집부터 목록에 없어 — 거래됐거나 내렸을 가능성` }) : null,
       item.buyWarning ? el("div", { class: "note warn-note", text: `⚠ ${item.buyWarning}` }) : null,
+      stale ? el("div", { class: "reason", text: stale }) : null,
       item.feature ? el("div", { class: "reason", text: item.feature }) : null,
       item.reason ? el("div", { class: "reason", text: `확인할 것: ${item.reason}` }) : null,
     ];
   }
   function auctionCard(item) {
     const left = dday(item.saleDate);
-    const ddayBadge = left === null ? null : el("span", { class: `badge ${left <= 14 ? "bad" : ""}`, text: left >= 0 ? `D-${left}` : "지남" });
     const facts = el("div", { class: "facts" },
       el("div", {}, el("span", { text: "매각기일 " }), item.saleDate || "-"),
       el("div", {}, el("span", { text: "법원 " }), item.court || "-"),
@@ -210,47 +437,223 @@
       el("div", {}, el("span", { text: "상태 " }), `${item.status || "-"}${item.failCount ? ` ${item.failCount}회` : ""}`),
     );
     return [
-      el("div", { class: "card-top" }, item.isNew ? el("span", { class: "badge new", text: "NEW" }) : null,
-        item.change ? el("span", { class: "badge change", text: item.change }) : null, ddayBadge, verdictBadge(item), zoneBadge(item)),
+      el("div", { class: "card-top" }, topBadges(item)),
       el("h3", { text: `${item.caseNo}${item.itemNo ? ` [${item.itemNo}]` : ""}` }),
       el("div", { class: "sub", text: item.title }),
-      el("div", { class: "price" }, manwonLabel(item.lowest / 10000), el("small", { text: `감정 ${manwonLabel(item.appraisal / 10000)} · ${item.ratio ?? "-"}%` })),
+      el("div", { class: "price" }, priceText(item), el("small", { text: `감정 ${manwonLabel(item.appraisal / 10000)} · ${item.ratio ?? "-"}%` })),
       facts,
       item.specialTags && item.specialTags.length ? el("div", { class: "zone" }, el("b", { text: "권리 표시 " }), item.specialTags.join(", ")) : null,
-      item.early ? el("div", { class: "zone" }, el("b", { text: "같은 동 초기 구역 " }), item.early) : null,
+      item.early ? el("div", { class: "zone" }, el("b", { text: "같은 동 초기 구역 " }), zoneButtons(item.early)) : null,
       left !== null && left <= 14 && left >= 0 ? el("div", { class: "reason", text: "기일 2주 이내 — 조사 시간 부족 주의" }) : null,
       item.reason ? el("div", { class: "reason", text: item.reason }) : null,
     ];
   }
   function renderCard(item) {
-    const card = el("article", { class: `card${fav[item.id] ? " is-fav" : ""}${hidden[item.id] ? " is-hidden" : ""}`, "data-id": item.id });
+    const card = el("article", {
+      class: `card${fav[item.id] ? " is-fav" : ""}${isDropped(item) ? " is-hidden" : ""}${item.gone ? " is-gone" : ""}`,
+      "data-id": item.id, tabindex: "0", "aria-label": `${item.title || item.caseNo} 상세 보기`,
+    });
     card.append(starButton(item), ...(item.kind === "villa" ? villaCard(item) : auctionCard(item)).filter(Boolean));
     if (notes[item.id]) card.append(el("div", { class: "note", text: notes[item.id] }));
-    card.append(linkButtons(item));
+    card.append(cardActions(item));
+    card.addEventListener("click", (event) => { if (!event.target.closest("a, button")) openDetail(item); });
+    card.addEventListener("keydown", (event) => { if (event.key === "Enter" && event.target === card) openDetail(item); });
     return card;
   }
 
   /* ---------- 표 ---------- */
   function renderTable(items) {
-    const head = ["★", "구분", "지역·동", "이름·주소", "가격", "전용㎡", "층", "구역·초기구역", "1차", "기일", "링크"];
+    const head = ["★", "구분", "지역·동", "이름·주소", "가격", "전용㎡", "층", "구역·초기구역", "1차", "내 판단", "기일", "링크"];
     const rows = items.map((item) => {
-      const link = safeUrl(item.link) || (item.kind === "auction" ? `https://map.kakao.com/?q=${encodeURIComponent((item.title || "").split(",")[0])}` : null);
-      const price = item.kind === "villa" ? (item.priceLabel || manwonLabel(item.priceManwon)) : `${manwonLabel(item.lowest / 10000)} (${item.ratio ?? "-"}%)`;
-      return el("tr", {},
+      const price = item.kind === "villa" ? priceText(item) : `${priceText(item)} (${item.ratio ?? "-"}%)`;
+      const row = el("tr", { class: "clickable" },
         el("td", {}, starButton(item, true)),
-        el("td", { text: `${item.kind === "villa" ? "매매" : "경매"}${item.isNew ? " · NEW" : ""}` }),
-        el("td", { text: `${item.region.replace(/^(서울시|경기도)\s*/, "")} ${item.dong || ""}` }),
+        el("td", { text: `${item.kind === "villa" ? "매매" : "경매"}${item.isNew ? " · NEW" : ""}${item.gone ? " · 내려감" : ""}` }),
+        el("td", { text: `${shortRegion(item.region)} ${item.dong || ""}` }),
         el("td", { class: "wrap", text: item.kind === "villa" ? item.title : `${item.caseNo} ${item.title}` }),
         el("td", { text: price }),
         el("td", { text: item.areaSqm ?? "" }),
         el("td", { text: item.floor || (item.floorNo ?? "") }),
         el("td", { class: "wrap", text: [item.zone, item.zoneName, item.early].filter(Boolean).join(" · ") }),
-        el("td", { text: item.verdict }),
+        el("td", { text: item.verdict || "" }),
+        el("td", { text: decisionOf(item) === "미정" ? "" : decisionOf(item) }),
         el("td", { text: item.saleDate ? `${item.saleDate} (D-${dday(item.saleDate)})` : "" }),
-        el("td", {}, link ? el("a", { href: link, target: "_blank", rel: "noopener", text: "열기" }) : ""),
+        el("td", { class: "links" }, itemLinks(item)),
       );
+      row.addEventListener("click", (event) => { if (!event.target.closest("a, button")) openDetail(item); });
+      return row;
     });
     return el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", { text: h })))), el("tbody", {}, rows));
+  }
+
+  /* ---------- 상세 패널 ---------- */
+  let detailItem = null;
+  function kv(pairs) {
+    const shown = pairs.filter(([, value]) => value !== "" && value !== null && value !== undefined && !(Array.isArray(value) && !value.length));
+    return el("dl", { class: "kv" }, shown.flatMap(([key, value]) => [el("dt", { text: key }), el("dd", {}, value)]));
+  }
+  const section = (title, ...body) => el("section", { class: "detail-section" }, el("h3", { text: title }), body);
+  function historyList(item) {
+    const history = item.priceHistory || [];
+    if (history.length < 2) return null;
+    return el("ol", { class: "history" }, history.map(([day, price], index) => {
+      const diff = index ? price - history[index - 1][1] : 0;
+      return el("li", {}, `${day} `, el("b", { text: manwonLabel(price) }),
+        diff ? el("span", { class: diff < 0 ? "down" : "up", text: ` ${diff < 0 ? "↓" : "↑"}${manwonLabel(Math.abs(diff))}` }) : null);
+    }));
+  }
+  function reviewSection(item) {
+    const entry = review[item.id] || { state: "", reasons: [] };
+    const stateButton = (state) => el("button", {
+      class: `seg${entry.state === state ? " on" : ""}${state === "탈락" ? " drop" : ""}`, type: "button", "aria-pressed": String(entry.state === state),
+      onclick: () => { setDecision(item, state); refresh(); renderDetail(); },
+    }, state);
+    const reasons = el("div", { class: "chips" }, REASONS.map((reason) => el("button", {
+      class: "chip", type: "button", "aria-pressed": String((entry.reasons || []).includes(reason)),
+      onclick: () => { toggleReason(item, reason); refresh(); renderDetail(); },
+    }, reason)));
+    const status = el("span", { class: "save-state", text: notes[item.id] ? "저장돼 있어" : "" });
+    let timer;
+    const area = el("textarea", { rows: "4", placeholder: "왜 검토·탈락인지, 임장·통화 메모… (예: 골목 경사 심함, 1층 노래방)" });
+    area.value = notes[item.id] || "";
+    area.addEventListener("input", () => {
+      status.textContent = "저장 중…";
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const text = area.value.trim();
+        if (text) notes[item.id] = text; else delete notes[item.id];
+        save(STORE.notes, notes);
+        status.textContent = "저장했어";
+        refresh();
+      }, 500);
+    });
+    return section("내 판단",
+      el("div", { class: "segs", role: "group", "aria-label": "판단" }, stateButton("검토"), stateButton("탈락")),
+      el("p", { class: "hint", text: "이유(여러 개 가능)" }), reasons,
+      el("p", { class: "hint" }, "의견 ", status), area);
+  }
+  function renderDetail() {
+    const item = detailItem;
+    if (!item) return;
+    const dialog = $("#detail");
+    const isVilla = item.kind === "villa";
+    const left = dday(item.saleDate);
+    const head = el("header", { class: "detail-head" },
+      el("div", { class: "detail-top" },
+        el("div", { class: "card-top" }, topBadges(item)),
+        el("button", { class: "detail-close", type: "button", "aria-label": "닫기", text: "✕", onclick: () => dialog.close() })),
+      el("h2", { id: "detailTitle", text: isVilla ? (item.title || item.dong) : `${item.caseNo}${item.itemNo ? ` [${item.itemNo}]` : ""}` }),
+      el("div", { class: "sub", text: isVilla ? item.region : item.title }),
+      el("div", { class: "detail-price" },
+        el("span", { class: "price", text: priceText(item) }),
+        isVilla ? null : el("small", { text: ` 감정 ${manwonLabel(item.appraisal / 10000)} · ${item.ratio ?? "-"}%` }),
+        starButton(item)),
+    );
+    const body = [];
+    if (item.gone) body.push(el("div", { class: "note warn-note", text: `${item.gone} 수집부터 네이버 목록에 없어 — 거래됐거나 내렸을 가능성이 커. 아래는 마지막으로 본 정보야.` }));
+    if (item.buyWarning) body.push(el("div", { class: "note warn-note", text: `⚠ ${item.buyWarning}` }));
+    if (isVilla) {
+      body.push(section("가격", kv([
+        ["지금", priceText(item)],
+        ["처음 본 가격", item.firstPrice ? `${manwonLabel(item.firstPrice)}${item.firstSeen ? ` (${item.firstSeen})` : ""}` : ""],
+        ["변동", historyList(item)],
+      ])));
+      body.push(section("매물 정보", kv([
+        ["유형", item.type], ["전용", item.areaSqm ? `${item.areaSqm}㎡${item.areaPyeong ? ` (${item.areaPyeong}평)` : ""}` : ""],
+        ["공급", item.supplySqm ? `${item.supplySqm}㎡` : ""], ["층", item.floor], ["방향", item.direction],
+        ["중개사 확인일", item.confirmed], ["처음 본 날", item.firstSeen], ["마지막 확인", item.lastSeen],
+        ["태그", (item.tags || []).join(", ")], ["특징", item.feature],
+      ])));
+      body.push(section("정비구역", kv([
+        ["구역 판정", item.zone], ["구역", item.zoneName ? zoneButtons(item.zoneName) : ""], ["구역 유형", item.zoneType],
+        ["구역 단계", item.zoneStage], ["단계 구분", item.stageClass], ["같은 동 초기 구역", item.early ? zoneButtons(item.early) : ""],
+      ]), el("p", { class: "hint", text: "1차 자동 판정이야. 최종 구역 판정은 재개발닷컴 지번 검색·구청 고시로 확인해." })));
+      body.push(section("1차 판정", kv([["판정", item.verdict], ["확인할 것", item.reason]])));
+      const stale = staleNote(item);
+      if (stale) body.push(el("p", { class: "hint", text: stale }));
+    } else {
+      body.push(section("경매 정보", kv([
+        ["사건번호", `${item.caseNo}${item.itemNo ? ` [${item.itemNo}]` : ""}`], ["법원", item.court],
+        ["매각기일", item.saleDate ? `${item.saleDate}${left !== null ? ` (${left >= 0 ? `D-${left}` : "지남"})` : ""}` : ""],
+        ["감정가", manwonLabel(item.appraisal / 10000)], ["최저가", `${manwonLabel(item.lowest / 10000)} (${item.ratio ?? "-"}%)`],
+        ["상태", `${item.status || ""}${item.failCount ? ` · 유찰 ${item.failCount}회` : ""}`],
+        ["건물", item.areaPyeong ? `${item.areaPyeong}평 (${item.areaSqm}㎡)` : ""], ["토지", item.landPyeong ? `${item.landPyeong}평` : ""],
+        ["층", item.floorNo ? `${item.floorNo}층` : item.floorMark], ["권리 표시", (item.specialTags || []).join(", ")],
+        ["1차 판정", item.verdict], ["판정 사유", item.reason], ["같은 동 초기 구역", item.early ? zoneButtons(item.early) : ""],
+      ])));
+      if (left !== null && left >= 0 && left <= 14) body.push(el("div", { class: "note warn-note", text: "기일 2주 이내 — 조사 시간 부족 주의" }));
+      body.push(el("p", { class: "hint", text: "경매는 아직 공식 구역 지도 판정이 없어(주소→좌표 변환 대기). 재개발닷컴에서 지번으로 확인해." }));
+    }
+    body.push(reviewSection(item));
+    body.push(section("링크", el("div", { class: "links" }, itemLinks(item))));
+    dialog.replaceChildren(el("div", { class: "detail-inner" }, head, el("div", { class: "detail-body" }, body)));
+  }
+  function openDetail(item) {
+    detailItem = item;
+    renderDetail();
+    const dialog = $("#detail");
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
+    history.replaceState(null, "", `${location.pathname}#item=${encodeURIComponent(item.id)}`);
+  }
+  $("#detail").addEventListener("close", () => {
+    detailItem = null;
+    if (location.hash.startsWith("#item=")) history.replaceState(null, "", location.pathname);
+  });
+  $("#detail").addEventListener("click", (event) => { if (event.target === event.currentTarget) event.currentTarget.close(); });
+
+  /* ---------- 지도 ---------- */
+  let map = null, markerLayer = null, leafletLoading = null, mapFitKey = "", mapToken = 0;
+  function loadLeaflet() {
+    if (window.L) return Promise.resolve();
+    if (leafletLoading) return leafletLoading;
+    leafletLoading = new Promise((resolve, reject) => {
+      const css = document.createElement("link");
+      Object.assign(css, { rel: "stylesheet", href: LEAFLET.css, integrity: LEAFLET.cssSri, crossOrigin: "" });
+      const js = document.createElement("script");
+      Object.assign(js, { src: LEAFLET.js, integrity: LEAFLET.jsSri, crossOrigin: "" });
+      js.onload = () => resolve();
+      js.onerror = () => { leafletLoading = null; reject(new Error("지도 도구 불러오기 실패")); };
+      document.head.append(css, js);
+    });
+    return leafletLoading;
+  }
+  function renderLegend() {
+    $("#mapLegend").replaceChildren(...Object.entries(ZONE_COLOR).map(([name, color]) =>
+      el("span", { class: "legend-item" }, el("i", { style: `background:${color}` }), `구역 ${name}`)),
+      el("span", { class: "legend-item" }, el("i", { class: "fav-ring" }), "관심"));
+  }
+  async function renderMap(items, fitKey) {
+    const token = ++mapToken;
+    try { await loadLeaflet(); } catch (error) { $("#mapNote").textContent = "지도 도구를 못 불러왔어 — 인터넷 연결을 확인하고 새로고침해 봐"; return; }
+    if (token !== mapToken) return; // 그사이 조건이 또 바뀌었다
+    const L = window.L;
+    if (!map) {
+      map = L.map("mapCanvas", { preferCanvas: true, zoomControl: true }).setView([37.55, 127.0], 11);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap 기여자" }).addTo(map);
+      markerLayer = L.layerGroup().addTo(map);
+      renderLegend();
+    }
+    map.invalidateSize();
+    markerLayer.clearLayers();
+    const points = items.filter((i) => typeof i.lat === "number" && typeof i.lng === "number");
+    for (const item of points) {
+      const starred = Boolean(fav[item.id]);
+      const marker = L.circleMarker([item.lat, item.lng], {
+        radius: starred ? 8 : 6, weight: starred ? 3 : 1, color: starred ? "#ffb800" : "#ffffff",
+        fillColor: ZONE_COLOR[item.zone] || "#8c94a8", fillOpacity: isDropped(item) ? 0.35 : 0.9,
+      });
+      marker.bindTooltip(el("div", { text: `${item.title} · ${priceText(item)}${item.areaSqm ? ` · ${item.areaSqm}㎡` : ""}` }));
+      marker.on("click", () => openDetail(item));
+      markerLayer.addLayer(marker);
+    }
+    if (fitKey !== mapFitKey && points.length) {
+      map.fitBounds(L.latLngBounds(points.map((p) => [p.lat, p.lng])), { padding: [24, 24], maxZoom: 16 });
+      mapFitKey = fitKey;
+    }
+    const missing = items.length - points.length;
+    $("#mapNote").textContent = `${points.length}건 표시 — 점을 누르면 상세가 열려` +
+      (missing ? ` · 좌표 없는 ${missing}건(경매·내려간 매물)은 지도에서 빠짐` : "");
   }
 
   /* ---------- 그리기 ---------- */
@@ -259,26 +662,39 @@
     renderChips();
     for (const button of document.querySelectorAll(".tab")) button.setAttribute("aria-selected", String(button.dataset.tab === ui.tab));
     for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", String(button.dataset.view === ui.view));
+    $('[data-count="all"]').textContent = data.villa.length + data.auction.length;
     $('[data-count="villa"]').textContent = data.villa.length;
     $('[data-count="auction"]').textContent = data.auction.length;
-    $('[data-count="fav"]').textContent = allItems().filter((i) => fav[i.id]).length;
+    $('[data-count="fav"]').textContent = [...allItems(), ...data.gone].filter((i) => fav[i.id]).length;
     $("#favBar").hidden = ui.tab !== "fav";
+    renderActiveZones();
 
     const base = baseItems();
     const shown = sortItems(base.filter(matches));
-    const hiddenCount = base.filter((i) => hidden[i.id]).length;
-    $("#resultLine").textContent = `${shown.length}건 표시 / 전체 ${base.length}건${hiddenCount && !ui.showHidden ? ` · 숨긴 ${hiddenCount}건 제외` : ""}`;
+    const dropped = base.filter(isDropped).length;
+    $("#resultLine").textContent = `${shown.length}건 표시 / 전체 ${base.length}건` +
+      `${dropped && !ui.showHidden && !ui.reviews.includes("탈락") && ui.tab !== "fav" ? ` · 탈락 ${dropped}건 제외` : ""}`;
     const list = $("#list");
-    list.className = ui.view === "table" ? "cards as-table" : "cards";
-    const signature = JSON.stringify([ui.tab, ui.q, ui.regions, ui.zones, ui.verdicts, ui.priceMin, ui.priceMax, ui.areaMin,
-      ui.ddayMax, ui.onlyNew, ui.hideFirst, ui.onlyEarly, ui.showHidden, ui.sort, ui.view]);
+    const filterKey = JSON.stringify([ui.tab, ui.q, ui.regions, ui.zoneNames, ui.zones, ui.verdicts, ui.reviews, ui.priceMin, ui.priceMax,
+      ui.areaMin, ui.areaMax, ui.priceBand, ui.areaBand, ui.ddayMax, ui.onlyNew, ui.hideFirst, ui.onlyEarly, ui.showHidden]);
+    const signature = `${filterKey}|${ui.sort}|${ui.view}`;
     if (signature !== refresh.lastSignature) { refresh.limit = PAGE_SIZE; refresh.lastSignature = signature; }
-    const visible = shown.slice(0, refresh.limit);
-    if (ui.view === "table") list.replaceChildren(renderTable(visible));
-    else list.replaceChildren(...visible.map(renderCard));
+    const mapMode = ui.view === "map";
+    list.hidden = mapMode;
+    $("#mapWrap").hidden = !mapMode;
     const more = $("#more");
-    more.hidden = shown.length <= visible.length;
-    more.textContent = `더 보기 (${visible.length} / ${shown.length})`;
+    if (mapMode) {
+      list.replaceChildren();
+      more.hidden = true;
+      renderMap(shown, filterKey);
+    } else {
+      list.className = ui.view === "table" ? "cards as-table" : "cards";
+      const visible = shown.slice(0, refresh.limit);
+      if (ui.view === "table") list.replaceChildren(renderTable(visible));
+      else list.replaceChildren(...visible.map(renderCard));
+      more.hidden = shown.length <= visible.length;
+      more.textContent = `더 보기 (${visible.length} / ${shown.length})`;
+    }
     $("#empty").hidden = shown.length > 0;
     if (!shown.length) {
       const why = [];
@@ -291,36 +707,16 @@
     }
   }
 
-  /* ---------- 관심·숨김·메모 ---------- */
+  /* ---------- 관심 ---------- */
   function toggleFav(item, button) {
-    if (fav[item.id]) delete fav[item.id]; else fav[item.id] = { at: new Date().toISOString().slice(0, 10), title: item.title };
+    if (fav[item.id]) delete fav[item.id]; else fav[item.id] = { at: todayText(), title: item.title };
     save(STORE.fav, fav);
     toast(fav[item.id] ? "관심 목록에 넣었어" : "관심에서 뺐어");
     refresh();
+    if ($("#detail").open && detailItem) renderDetail();
     const star = document.querySelector(`.card[data-id="${CSS.escape(item.id)}"] .star`);
     if (fav[item.id] && star && button) star.classList.add("pop");
   }
-  function toggleHidden(item) {
-    if (hidden[item.id]) delete hidden[item.id]; else hidden[item.id] = new Date().toISOString().slice(0, 10);
-    save(STORE.hidden, hidden);
-    toast(hidden[item.id] ? "숨겼어 — '숨긴 것도 보기'로 다시 볼 수 있어" : "다시 보이게 했어");
-    refresh();
-  }
-  let noteTarget = null;
-  function openNote(item) {
-    noteTarget = item;
-    $("#noteTitle").textContent = `메모 — ${item.kind === "villa" ? item.title : item.caseNo}`;
-    $("#noteText").value = notes[item.id] || "";
-    $("#noteDialog").showModal();
-  }
-  $("#noteDialog").addEventListener("close", () => {
-    if ($("#noteDialog").returnValue !== "save" || !noteTarget) return;
-    const text = $("#noteText").value.trim();
-    if (text) notes[noteTarget.id] = text; else delete notes[noteTarget.id];
-    save(STORE.notes, notes);
-    toast("메모 저장했어");
-    refresh();
-  });
 
   /* ---------- 공유 ---------- */
   function favShareUrl() {
@@ -333,8 +729,8 @@
     catch { prompt("이 링크를 복사해", url); }
   });
   $("#exportFav").addEventListener("click", async () => {
-    const lines = allItems().filter((i) => fav[i.id]).map((i) => {
-      const head = i.kind === "villa" ? `[매매] ${i.region} ${i.title} ${i.priceLabel || ""} 전용${i.areaSqm ?? "-"}㎡ ${i.floor || ""}` :
+    const lines = [...allItems(), ...data.gone].filter((i) => fav[i.id]).map((i) => {
+      const head = i.kind === "villa" ? `[매매${i.gone ? "·내려감" : ""}] ${i.region} ${i.title} ${priceText(i)} 전용${i.areaSqm ?? "-"}㎡ ${i.floor || ""}` :
         `[경매] ${i.caseNo} ${i.title} 최저 ${manwonLabel(i.lowest / 10000)} 기일 ${i.saleDate}`;
       return `${head}${notes[i.id] ? `\n  메모: ${notes[i.id]}` : ""}${i.link ? `\n  ${i.link}` : ""}`;
     });
@@ -343,13 +739,18 @@
     catch { prompt("이 내용을 복사해", text); }
   });
   function importFromHash() {
+    const itemMatch = location.hash.match(/item=([^&]+)/);
+    if (itemMatch) {
+      const item = findItem(decodeURIComponent(itemMatch[1]));
+      if (item) openDetail(item); else { toast("그 매물은 지금 목록에 없어"); history.replaceState(null, "", location.pathname); }
+      return;
+    }
     const match = location.hash.match(/fav=([^&]+)/);
     if (!match) return;
     const ids = decodeURIComponent(match[1]).split(",").filter(Boolean);
-    const known = new Map(allItems().map((i) => [i.id, i]));
     const fresh = ids.filter((id) => !fav[id]);
     if (fresh.length && confirm(`공유받은 관심 ${ids.length}건 중 새로운 ${fresh.length}건을 내 관심 목록에 넣을까?`)) {
-      for (const id of fresh) fav[id] = { at: new Date().toISOString().slice(0, 10), title: known.get(id)?.title || "", shared: true };
+      for (const id of fresh) fav[id] = { at: todayText(), title: findItem(id)?.title || "", shared: true };
       save(STORE.fav, fav);
       ui.tab = "fav";
       toast(`관심 ${fresh.length}건 추가했어`);
@@ -358,19 +759,30 @@
   }
 
   /* ---------- 입력 연결 ---------- */
+  const NUMBER_KEYS = ["priceMin", "priceMax", "areaMin", "areaMax", "ddayMax"];
+  const SWITCH_KEYS = ["onlyNew", "hideFirst", "onlyEarly", "showHidden"];
   function bindInputs() {
-    for (const button of document.querySelectorAll(".tab")) button.addEventListener("click", () => { ui.tab = button.dataset.tab; ui.regions = []; refresh(); });
+    // 탭을 바꿔도 지역·구역 선택은 그대로 둔다(매매·경매를 같은 지역으로 비교하려고).
+    for (const button of document.querySelectorAll(".tab")) button.addEventListener("click", () => { ui.tab = button.dataset.tab; refresh(); });
     for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => { ui.view = button.dataset.view; refresh(); });
+    $("#qRegion").addEventListener("change", (e) => {
+      if (e.target.value === "__multi") return;
+      ui.regions = e.target.value ? [e.target.value] : []; refresh();
+    });
+    $("#qPrice").addEventListener("change", (e) => { ui.priceBand = e.target.value; refresh(); });
+    $("#qArea").addEventListener("change", (e) => { ui.areaBand = e.target.value; refresh(); });
     let timer;
     $("#q").value = ui.q;
     $("#q").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { ui.q = e.target.value; refresh(); }, 150); });
+    let zoneTimer;
+    $("#zoneQ").addEventListener("input", (e) => { clearTimeout(zoneTimer); zoneTimer = setTimeout(() => { zoneQuery = e.target.value; renderZonePicker(); }, 120); });
     $("#sort").value = ui.sort;
     $("#sort").addEventListener("change", (e) => { ui.sort = e.target.value; refresh(); });
-    for (const key of ["priceMin", "priceMax", "areaMin", "ddayMax"]) {
+    for (const key of NUMBER_KEYS) {
       const input = $(`#${key}`); input.value = ui[key];
       input.addEventListener("input", () => { ui[key] = input.value; refresh(); });
     }
-    for (const key of ["onlyNew", "hideFirst", "onlyEarly", "showHidden"]) {
+    for (const key of SWITCH_KEYS) {
       const input = $(`#${key}`); input.checked = ui[key];
       input.addEventListener("change", () => { ui[key] = input.checked; refresh(); });
     }
@@ -378,14 +790,16 @@
       const panel = $("#filters"); panel.hidden = !panel.hidden;
       $("#filterToggle").setAttribute("aria-expanded", String(!panel.hidden));
     });
+    $("#exportFeedback").addEventListener("click", exportFeedback);
     $("#emptyReset").addEventListener("click", () => $("#resetFilters").click());
     $("#more").addEventListener("click", () => { refresh.limit += PAGE_SIZE; refresh(); });
     $("#resetFilters").addEventListener("click", () => {
-      Object.assign(ui, { q: "", regions: [], zones: [], verdicts: [], priceMin: "", priceMax: "", areaMin: "", ddayMax: "",
-        onlyNew: false, hideFirst: false, onlyEarly: false, showHidden: false });
+      zoneQuery = ""; $("#zoneQ").value = "";
+      Object.assign(ui, { q: "", regions: [], zoneNames: [], zones: [], verdicts: [], reviews: [], priceMin: "", priceMax: "", areaMin: "",
+        areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false, showHidden: false });
       $("#q").value = "";
-      for (const key of ["priceMin", "priceMax", "areaMin", "ddayMax"]) $(`#${key}`).value = "";
-      for (const key of ["onlyNew", "hideFirst", "onlyEarly", "showHidden"]) $(`#${key}`).checked = false;
+      for (const key of NUMBER_KEYS) $(`#${key}`).value = "";
+      for (const key of SWITCH_KEYS) $(`#${key}`).checked = false;
       refresh();
     });
   }
@@ -429,8 +843,10 @@
     const newAuction = data.auction.filter((i) => i.isNew || i.change).length;
     const soon = data.auction.filter((i) => { const d = dday(i.saleDate); return d !== null && d >= 0 && d <= 14; }).length;
     const inside = data.villa.filter((i) => i.zone === "안").length;
-    const stat = (value, label) => el("div", { class: "stat" }, el("b", { text: value }), el("span", { text: label }));
-    $("#stats").replaceChildren(stat(newVilla, "매매 신규·변동"), stat(newAuction, "경매 신규·변동"), stat(inside, "매매 구역 안"), stat(soon, "경매 2주 이내"));
+    const favGone = data.gone.filter((i) => fav[i.id]).length;
+    const stat = (value, label, alert = false) => el("div", { class: `stat${alert ? " alert" : ""}` }, el("b", { text: value }), el("span", { text: label }));
+    $("#stats").replaceChildren(...[stat(newVilla, "매매 신규·변동"), stat(newAuction, "경매 신규·변동"), stat(inside, "매매 구역 안"),
+      stat(soon, "경매 2주 이내"), favGone ? stat(favGone, "관심 중 내려감", true) : null].filter(Boolean));
     $("#updated").textContent = `갱신 ${data.updated} · 1차 자동 판정`;
   }
   async function start() {
@@ -438,13 +854,14 @@
     try {
       const response = await fetch(`data.json?ts=${Date.now()}`, { cache: "no-store" });
       data = await response.json();
+      data.villa = data.villa || []; data.auction = data.auction || []; data.gone = data.gone || [];
     } catch (error) {
       $("#updated").textContent = "데이터를 못 불러왔어 — 잠시 뒤 새로고침해 봐";
       return;
     }
-    importFromHash();
     renderStats();
     refresh();
+    importFromHash();
   }
   start();
 })();
