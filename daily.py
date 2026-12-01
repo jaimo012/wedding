@@ -120,15 +120,20 @@ def main() -> int:
         steps.append(run_step("빌라 구역 판정", ["-m", "naver_land.zone_tag", "--track-state"]))
         villa_candidates = read_csv(PROJECT_ROOT / "data" / "villa" / "candidates_latest.csv")
     if not args.skip_auction:
-        steps.append(run_step("오늘의경매 수집", ["-m", "auction.today77"]))  # 재개발닷컴 지번 확인까지 포함
+        # 경매가 재개발닷컴 하루 공용 한도(300회)를 매매보다 먼저 쓴다(2026-12-01 알파 결정).
+        # 수집 끝에 1차 구역 판정: 공공 지도 '안' 확정 → 특수태그 없는 물건만 재개발닷컴.
+        steps.append(run_step("오늘의경매 수집", ["-m", "auction.today77"]))
         candidates_path = PROJECT_ROOT / "data" / "auction" / f"candidates_{today:%Y%m%d}.csv"
-        # 법원 문서: 재개발닷컴 '안'·미확인만(구역 밖은 안 받음). 감정평가서는 자동 조회가 막혀 사람이 연다.
+        # 법원 문서: 구역 '안'·미확인만(구역 밖은 안 받음). 임차인 태그 물건은 여기서 임차인 문제를 먼저 본다.
         steps.append(run_step("경매 법원 문서", ["-m", "auction.court_docs", "--input", str(candidates_path), "--limit", "60"]))
+        # 2차: 법원 문서로 임차인 문제 없음이 확인된 물건을 재개발닷컴에(저장된 결과는 다시 묻지 않는다)
+        steps.append(run_step("경매 구역 2차(임차인 확인 뒤)", ["-m", "auction.zone", "--input", str(candidates_path)]))
         auction_candidates = read_csv(candidates_path)
     if not args.skip_villa:
         # 상세(지번 얻기·대출 막힘 등) → 재개발닷컴 지번 확인(상세 통과·확인만) → 로드뷰(구역 안만). 밀린 물량은 상한으로 나눠 처리.
         steps.append(run_step("빌라 상세 분석", ["-m", "naver_land.villa_detail", "--limit", "800"]))
-        # 재개발닷컴은 2026-12-01 봇 검사를 띄웠다 → 하루 300건·4~8초 간격, 검사 화면이 보이면 그날 중단(우회 금지)
+        # 재개발닷컴은 2026-12-01 봇 검사를 띄웠다 → 하루 공용 한도 300회(경매가 쓰고 남은 만큼)·4~8초 간격,
+        # 검사 화면이 보이면 그 실행 중단(우회 금지). 순서: 설명에 재개발 키워드 → 매력도 순(naver_land.villa_priority)
         steps.append(run_step("빌라 재개발닷컴 확인", ["-m", "naver_land.villa_jaegebal", "--limit", "300"]))
         steps.append(run_step("빌라 로드뷰 미리 찍기", ["-m", "naver_land.roadview", "--limit", "80"]))
     # 매물별 증거 자료(로드뷰·재개발닷컴 화면·법원 원문·임차인 실명) → 비공개 자료함(구글 드라이브)

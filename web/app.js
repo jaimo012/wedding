@@ -722,7 +722,7 @@
         ["태그", (item.tags || []).join(", ")], ["특징", item.feature],
       ])));
       body.push(section("정비구역", kv([
-        ["구역 판정", item.zone ? `${item.zone} — ${item.zoneSource || ""}` : ""], ["구역", item.zoneName ? zoneButtons(item.zoneName) : ""],
+        ["구역 판정", item.zone ? `${item.zone} — ${item.zoneSource || item.zoneWait || ""}` : ""], ["구역", item.zoneName ? zoneButtons(item.zoneName) : ""],
         ["구역 유형", item.zoneType], ["구역 단계", item.zoneStage], ["단계 구분", item.stageClass],
         ["공식 지도", item.mapZone && item.mapZone !== item.zone ? `${item.mapZone} (참고)` : ""],
         ["같은 동 초기 구역", item.early ? zoneButtons(item.early) : ""],

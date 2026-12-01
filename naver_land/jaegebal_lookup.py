@@ -25,6 +25,8 @@ from typing import Any, Iterator
 
 from playwright.sync_api import Page, sync_playwright
 
+from naver_land.jaegebal_budget import DailyBudget
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CACHE_PATH = PROJECT_ROOT / "data" / "jaegebal" / "lookup_cache.json"
 HOME = "https://jaegebal.com/"
@@ -88,8 +90,9 @@ def parse_zone_title(title: str) -> dict[str, str]:
 class JaegebalLookup:
     """화면 검색창으로 지번을 조회한다. 같은 지번·구역은 캐시."""
 
-    def __init__(self, page: Page, cache_path: Path = CACHE_PATH) -> None:
+    def __init__(self, page: Page | None, cache_path: Path = CACHE_PATH, budget: DailyBudget | None = None) -> None:
         self.page = page
+        self.budget = budget
         self.cache_path = cache_path
         self.cache: dict[str, Any] = {"지번": {}, "구역": {}}
         if cache_path.exists():
@@ -99,6 +102,23 @@ class JaegebalLookup:
                 pass
         self.requests = 0
         self.blocked = False
+        self.exhausted = page is None  # 하루 공용 한도를 다 쓰면 True(그날은 캐시만)
+
+    @property
+    def stopped(self) -> bool:
+        """더 접속하지 않는 상태(봇 검사 막힘 또는 하루 한도 소진)."""
+        return self.blocked or self.exhausted
+
+    def _spend(self) -> bool:
+        """접속 1회를 하루 한도에서 뺀다. 한도가 없으면 False(이후 접속 안 함)."""
+        if self.stopped:
+            return False
+        if self.budget is not None and not self.budget.take():
+            log.info("재개발닷컴 하루 공용 한도(%d회)를 다 씀 — 오늘은 저장된 결과만 쓴다", self.budget.cap)
+            self.exhausted = True
+            return False
+        self.requests += 1
+        return True
 
     def _pause(self) -> None:
         time.sleep(random.uniform(4.0, 8.0))  # 2026-12-01 봇 검사 뒤 2~4초 → 4~8초로 늦춤
@@ -115,17 +135,20 @@ class JaegebalLookup:
             self.blocked = True
         return self.blocked
 
-    def search(self, query: str) -> dict[str, Any]:
+    def search(self, query: str, network: bool = True) -> dict[str, Any]:
+        """지번 검색. network=False 면 캐시만 본다(아직 조회 차례가 아닌 물건)."""
         key = lot_key(query)
         if not key:
             return {"판정": VERDICT_UNKNOWN, "구역번호": "", "주소번호": "", "구역이름": "", "지번": ""}
         cached = self.cache["지번"].get(key)
         if cached:
             return {**cached, "지번": key}
-        if self.blocked:
-            return {"판정": VERDICT_UNKNOWN, "구역번호": "", "주소번호": "", "구역이름": "", "지번": key, "오류": "봇 검사로 중단"}
+        if not network:
+            return {"판정": VERDICT_UNKNOWN, "구역번호": "", "주소번호": "", "구역이름": "", "지번": key, "오류": "조회 미룸"}
+        if not self._spend():
+            reason = "봇 검사로 중단" if self.blocked else "하루 한도 소진"
+            return {"판정": VERDICT_UNKNOWN, "구역번호": "", "주소번호": "", "구역이름": "", "지번": key, "오류": reason}
         self._pause()
-        self.requests += 1
         try:
             if not self.page.url.startswith(HOME):
                 self.page.goto(HOME, wait_until="domcontentloaded", timeout=45_000)
@@ -151,15 +174,14 @@ class JaegebalLookup:
             self.cache["지번"][key] = result
         return {**result, "지번": key}
 
-    def zone(self, zone_id: str) -> dict[str, str]:
-        """구역 이름·유형·진행 단계. 7일 캐시."""
+    def zone(self, zone_id: str, network: bool = True) -> dict[str, str]:
+        """구역 이름·유형·진행 단계. 7일 캐시. network=False 면 캐시만(오래된 것도) 쓴다."""
         cached = self.cache["구역"].get(zone_id)
         if cached and cached.get("확인일", "") >= date.fromordinal(date.today().toordinal() - 7).isoformat():
             return cached
-        if self.blocked:
+        if not network or not self._spend():
             return cached or {"이름": "", "유형": "", "단계": ""}
         self._pause()
-        self.requests += 1
         info: dict[str, str] = {"이름": "", "유형": "", "단계": ""}
         try:
             self.page.goto(f"{HOME}develops/{zone_id}", wait_until="domcontentloaded", timeout=45_000)
@@ -206,13 +228,23 @@ class JaegebalLookup:
 
 
 @contextmanager
-def open_lookup(headless: bool = True) -> Iterator[JaegebalLookup]:
+def open_lookup(headless: bool = True, budget: DailyBudget | None = None) -> Iterator[JaegebalLookup]:
+    """조회기를 연다. 하루 공용 한도를 이미 다 썼으면 브라우저를 띄우지 않고 캐시만 쓰는 조회기를 준다."""
+    budget = budget or DailyBudget()
+    if budget.remaining() <= 0:
+        log.info("재개발닷컴 하루 공용 한도(%d회) 소진 — 접속하지 않고 저장된 결과만 쓴다", budget.cap)
+        lookup = JaegebalLookup(None, budget=budget)
+        try:
+            yield lookup
+        finally:
+            lookup.save()
+        return
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=headless)
         try:
             page = browser.new_context(locale="ko-KR", viewport={"width": 1280, "height": 900}).new_page()
             page.goto(HOME, wait_until="domcontentloaded", timeout=45_000)
-            lookup = JaegebalLookup(page)
+            lookup = JaegebalLookup(page, budget=budget)
             try:
                 yield lookup
             finally:

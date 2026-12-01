@@ -258,7 +258,8 @@ def auction_item(row: dict[str, str]) -> dict[str, Any]:
         "jaegebalLink": safe_link(row.get("재개발닷컴링크", "")),
         # 경매는 재개발닷컴에서 지번으로 직접 본 결과라 '초기구역 같은 동'은 곧 '밖'이다(같은 동 초기구역은 early 칸에 따로 있다)
         "zone": "밖" if row.get("구역판정") == "초기구역 같은 동" else row.get("구역판정", ""),
-        "zoneSource": "재개발닷컴 지번 확인" if row.get("구역판정") in ("안", "밖", "초기구역 같은 동") else "",
+        "zoneSource": row.get("구역근거") or ("재개발닷컴 지번 확인" if row.get("구역판정") in ("안", "밖", "초기구역 같은 동") else ""),
+        "zoneWait": row.get("구역단계", "") if row.get("구역판정") == "재개발닷컴 확인" else "",
         "zoneName": row.get("구역명", ""),
         "zoneType": row.get("구역유형", ""),
         "zoneStage": row.get("구역단계", ""),

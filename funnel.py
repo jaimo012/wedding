@@ -55,9 +55,11 @@ def user_dropped_ids(refresh: bool = True) -> set[str]:
     return {str(r.get("id")) for r in cache.get("rows", []) if r.get("decision") == "탈락"}
 
 
-def official_inside_seoul(row: dict[str, str]) -> bool:
-    """공공 지도(서울시 도시계획사업·국토부 정비예정구역/정비구역)가 '안'인 서울 매물 — 재개발닷컴 확인 없이 '안'으로 본다."""
-    return row.get("구역판정") == "안" and str(row.get("지역", "")).startswith("서울")
+def official_inside(row: dict[str, str]) -> bool:
+    """공공 지도(서울시 공식 지도·국토부 정비예정구역/정비구역)가 '안'인 매물 — 재개발닷컴 확인 없이 '안'으로 본다.
+    2026-12-01 알파 결정으로 서울·경기 모두. 대신 경기는 단계가 '정비구역 지정' 정도로 거칠다.
+    '안'이 아닌 것(밖·경계·같은 동·확인)은 지도만으로 '밖'을 확정하지 않는다 — 최종은 재개발닷컴."""
+    return row.get("구역판정") == "안"
 
 
 def villa_zone(no: str, row: dict[str, str], jaegebal: dict[str, Any]) -> str:

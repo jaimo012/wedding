@@ -17,7 +17,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from funnel import official_inside
 from naver_land.jaegebal_lookup import VERDICT_UNKNOWN, open_lookup
+from naver_land.villa_priority import priority_key
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VILLA_DIR = PROJECT_ROOT / "data" / "villa"
@@ -39,20 +41,21 @@ def load_json(path: Path) -> dict[str, Any]:
 
 def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], done: dict[str, Any], today: date,
                  limit: int, dropped: set[str] | None = None) -> list[tuple[str, str]]:
-    """(매물번호, 지번) 목록. 깔때기: 상세 통과·확인이고 지번이 있고 내 판단 탈락이 아닌 것만. 공식 지도 '안' 먼저."""
+    """(매물번호, 지번) 목록. 깔때기: 상세 통과·확인이고 지번이 있고 내 판단 탈락이 아닌 것만.
+    공공 지도(서울시 공식 지도·국토부 지도)가 '안'이면 묻지 않는다(2026-12-01 알파 결정 — 서울·경기 모두).
+    순서: 설명에 재개발 관련 말이 있는 매물 → 매력도 점수 높은 순(naver_land.villa_priority)."""
     dropped = dropped or set()
-    order = {"안": 0, "경계": 1, "초기구역 같은 동": 2, "재개발닷컴 확인": 3}
     todo = []
     for row in rows:
         no = str(row.get("매물번호") or "")
-        jibun = (details.get(no) or {}).get("지번") or ""
+        detail = details.get(no) or {}
+        jibun = detail.get("지번") or ""
         if not no or not jibun or f"v:{no}" in dropped:
             continue
-        if (details.get(no) or {}).get("상세판정") not in ("통과", "확인"):
+        if detail.get("상세판정") not in ("통과", "확인"):
             continue  # 상세에서 떨어진 매물은 재개발닷컴을 안 본다
-        if row.get("구역판정") == "안" and str(row.get("지역", "")).startswith("서울"):
-            # 서울시 공식 지도(신통·모아타운 경계 포함)가 '안'이면 재개발닷컴을 안 묻는다 — 샘플 29건 100% 일치(2026-12-01)
-            continue
+        if official_inside(row):
+            continue  # 공공 지도로 이미 '안' — 서울 샘플 29건 100% 일치(2026-12-01)
         previous = done.get(no)
         if previous and previous.get("지번") == jibun:
             try:
@@ -60,7 +63,7 @@ def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], done: dict
                     continue
             except ValueError:
                 pass
-        todo.append((order.get(row.get("구역판정", ""), 5), no, jibun))
+        todo.append((priority_key(row, detail), no, jibun))
     todo.sort()
     return [(no, jibun) for _, no, jibun in todo[:limit]]
 
@@ -92,8 +95,9 @@ def main(argv: list[str] | None = None) -> int:
     counts: dict[str, int] = {}
     with open_lookup() as lookup:
         for index, (no, jibun) in enumerate(targets, start=1):
-            if lookup.blocked:
-                log.error("[재개발닷컴 확인] 봇 검사로 %d/%d 에서 멈춤 — 남은 건 다음 다시 조회(11·15·19시)", index - 1, len(targets))
+            if lookup.stopped:
+                why = "봇 검사" if lookup.blocked else "하루 공용 한도"
+                log.warning("[재개발닷컴 확인] %s로 %d/%d 에서 멈춤 — 남은 건 낮 재시도·다음 날 이어서", why, index - 1, len(targets))
                 break
             result = lookup.search(jibun)
             if result["판정"] == VERDICT_UNKNOWN and result.get("오류"):

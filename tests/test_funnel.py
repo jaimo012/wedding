@@ -10,26 +10,26 @@ class FunnelTest(unittest.TestCase):
     def setUp(self):
         self.details = {"1": {"상세판정": "통과", "지번": "봉천동 1"}, "2": {"상세판정": "탈락", "지번": "봉천동 2"},
                         "3": {"상세판정": "확인", "지번": "봉천동 3"}, "4": {"상세판정": "통과", "지번": ""}}
-        self.rows = [{"매물번호": n, "구역판정": z} for n, z in (("1", "안"), ("2", "안"), ("3", "초기구역 같은 동"), ("4", "안"))]
+        self.rows = [{"매물번호": n, "구역판정": z} for n, z in (("1", "경계"), ("2", "경계"), ("3", "초기구역 같은 동"), ("4", "경계"))]
 
     def test_jaegebal_skips_detail_drop_and_no_jibun_and_user_drop(self):
         picked = pick_targets(self.rows, self.details, {}, date(2026, 12, 2), 10, dropped={"v:3"})
         self.assertEqual([no for no, _ in picked], ["1"])
 
-    def test_jaegebal_orders_official_inside_first(self):
+    def test_jaegebal_orders_by_attractiveness(self):  # 경계(+3)·통과(+1) > 같은 동(+1)
         picked = pick_targets(self.rows, self.details, {}, date(2026, 12, 2), 10)
         self.assertEqual([no for no, _ in picked], ["1", "3"])
 
-    def test_seoul_official_inside_skips_jaegebal(self):
+    def test_public_map_inside_skips_jaegebal_seoul_and_gyeonggi(self):
         rows = [{"매물번호": "1", "구역판정": "안", "지역": "서울시 관악구"}, {"매물번호": "3", "구역판정": "초기구역 같은 동", "지역": "서울시 관악구"},
                 {"매물번호": "5", "구역판정": "안", "지역": "경기도 성남시 수정구"}]
         details = {**self.details, "5": {"상세판정": "통과", "지번": "태평동 1"}}
         picked = pick_targets(rows, details, {}, date(2026, 12, 2), 10)
-        self.assertEqual([no for no, _ in picked], ["5", "3"])  # 서울 공식 '안'은 빼고, 경기 '안'·초기구역 같은 동만
+        self.assertEqual([no for no, _ in picked], ["3"])  # 공공 지도 '안'은 서울·경기 모두 빼고 초기구역 같은 동만(2026-12-01)
 
     def test_final_zone_prefers_jaegebal(self):
         self.assertEqual(villa_zone("3", self.rows[2], {"3": {"판정": "밖"}}), "밖")
-        self.assertEqual(villa_zone("1", self.rows[0], {}), "안")  # 재개발닷컴 미확인이면 공식 지도
+        self.assertEqual(villa_zone("1", {"구역판정": "안"}, {}), "안")  # 재개발닷컴 미확인이면 공식 지도
 
     def test_field_work_needs_inside_and_detail_pass(self):
         jz = {"1": {"판정": "안"}, "3": {"판정": "밖"}}
