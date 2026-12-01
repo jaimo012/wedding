@@ -104,6 +104,13 @@ class RegionTierTest(unittest.TestCase):
         self.assertEqual(region_tier("경기도 성남시 중원구", rules), 3)
         self.assertEqual(region_tier("경기도 남양주시", rules), 3)
 
+    def test_station_exception_promotes_to_tier_one(self):
+        rules = {"지역군": {"2군_서울구": ["은평구"], "1군역": ["평촌역", "연신내역"], "1군역반경m": 800}}
+        self.assertEqual(region_tier("경기도 안양시 동안구", rules, {"평촌역": 500, "연신내역": 30000}), 1)
+        self.assertEqual(region_tier("서울시 은평구", rules, {"평촌역": 30000, "연신내역": 600}), 1)
+        self.assertEqual(region_tier("서울시 은평구", rules, {"평촌역": 30000, "연신내역": 1200}), 2)
+        self.assertEqual(region_tier("경기도 안양시 동안구", rules, {"평촌역": 1448}), 3)
+
 
 class ByTierTest(unittest.TestCase):
     def test_quota_per_tier(self):

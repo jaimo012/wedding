@@ -58,15 +58,41 @@ def zone_info(row: dict[str, Any], jaegebal: dict[str, Any], signals: list[str])
             "단계": row.get("구역단계") or jaegebal.get("단계", ""), "근거": " + ".join(basis) or "근거 없음"}
 
 
+def tier_station_points(rules: dict[str, Any]) -> dict[str, tuple[float, float]]:
+    """'1군역' 좌표(역 저장본 → 없으면 카카오 검색 후 저장). 못 찾은 역은 빠진다(로그)."""
+    names = (rules.get("지역군") or {}).get("1군역", [])
+    if not names:
+        return {}
+    from naver_land.access import AccessJudge
+
+    judge = AccessJudge()
+    points = {name: judge.station_point(name) for name in names}
+    judge.save()
+    for name in [n for n, point in points.items() if not point]:
+        log.warning("1군역 좌표 못 찾음: %s — 이 역 인근 1군 예외는 이번에 빠진다", name)
+    return {name: point for name, point in points.items() if point}
+
+
+def station_distances(row: dict[str, Any], points: dict[str, tuple[float, float]]) -> dict[str, float]:
+    from naver_land.early_list import distance_m
+
+    try:
+        lat, lng = float(row.get("위도") or ""), float(row.get("경도") or "")
+    except ValueError:
+        return {}
+    return {name: distance_m(lat, lng, *point) for name, point in points.items()}
+
+
 def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, Any], signals: list[str],
-               roadview: dict[str, Any], feedback: str, rules: dict[str, Any], today: date) -> dict[str, Any]:
+               roadview: dict[str, Any], feedback: str, rules: dict[str, Any], today: date,
+               tier_points: dict[str, tuple[float, float]] | None = None) -> dict[str, Any]:
     """한 매물의 카드 자료(거르기 전). 거르기는 drop_reason 이 한다."""
     year = _year(detail)
     price = float(row.get("가격(만원)") or 0)
     zone = zone_info(row, jaegebal, signals)
     sale, sale_reasons = sale_rule(zone["유형"], zone["단계"], signals, zone["이름"])
     card = {"row": row, "detail": detail, "구역": zone, "매수제한": sale, "매수제한사유": sale_reasons,
-            "군": region_tier(row.get("지역", ""), rules), "연식": year, "최근연식기준": rules["최근연식_사용승인연도"], "가격": price,
+            "군": region_tier(row.get("지역", ""), rules, station_distances(row, tier_points or {})), "연식": year, "최근연식기준": rules["최근연식_사용승인연도"], "가격": price,
             "돈": cash_needed(price, year, rules), "입주": move_in(detail, date.fromisoformat(rules["입주마감"]), today),
             "로드뷰등급": roadview.get("등급", ""), "로드뷰평": roadview.get("평", ""), "피드백": feedback}
     card["점수항목"] = score_items(row, detail, card)
@@ -107,6 +133,7 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int]) -> tuple[li
     roadview = _json(PROJECT_ROOT / "data" / "roadview" / "notes.json")
     decisions = latest_decisions(_json(PROJECT_ROOT / "data" / "feedback_cache.json").get("rows", []))
     dropped = user_dropped_ids()
+    tier_points = tier_station_points(rules)
     counts: Counter = Counter()
     cards = []
     for row in rows:
@@ -122,7 +149,7 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int]) -> tuple[li
         if detail.get("상세판정") not in ("통과", "확인"):
             counts["상세 탈락·미수집"] += 1
             continue
-        card = build_card(row, detail, jaegebal.get(no) or {}, found, roadview.get(no) or {}, decisions.get(f"v:{no}", ""), rules, today)
+        card = build_card(row, detail, jaegebal.get(no) or {}, found, roadview.get(no) or {}, decisions.get(f"v:{no}", ""), rules, today, tier_points)
         reason = drop_reason(card, rules)
         if reason:
             counts[reason] += 1
