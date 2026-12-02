@@ -158,3 +158,12 @@ textarea { width: 100%; margin-top: 10px; font: inherit; font-size: 16px; color:
 /* 카톡 복사 버튼(2026-12-03 알파) — 카카오 노랑 */
 .kakao-copy { background: #fee500; border-color: #fee500; color: #191919; font-weight: 800; }
 .kakao-copy:hover { filter: brightness(.96); }
+/* 중개사 칸(2026-12-03 알파) — 연락처 저장·문자 초안 */
+.realtor { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+.realtor .hint { margin: 0; font-size: 13px; color: var(--mute); }
+.realtor-name { margin: 0 0 2px; font-weight: 800; }
+.realtor-line { margin: 0 0 2px; font-size: 14px; }
+.realtor-line a { color: var(--accent); font-weight: 700; }
+.realtor .json-row { justify-content: flex-start; }
+.sms-draft summary { cursor: pointer; font-size: 13px; color: var(--mute); }
+.sms-draft pre { white-space: pre-wrap; font: inherit; font-size: 14px; background: var(--accent-soft); border-radius: 10px; padding: 10px 12px; margin: 6px 0 0; }

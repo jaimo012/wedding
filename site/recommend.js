@@ -309,6 +309,73 @@
     } });
   }
 
+  /* ---------- 중개사 칸(2026-12-03 알파): 연락처 저장 + 문자 초안 ----------
+     중개사 이름·전화·주소는 잠긴 조각 파일(private/NN.json)에 있다 — 후보 보드와 같은 열쇠(같은 salt)로 푼다. */
+  const shardCache = {};
+  const shardOf = (id) => (String(id).replace(/\D/g, "").slice(-2) || "00").padStart(2, "0");
+  async function privateOf(id) {
+    if (!syncReady() || !vault || !window.WDVault) return null;
+    const name = shardOf(id);
+    try {
+      shardCache[name] = shardCache[name] || fetch(`private/${name}.json`, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : {}));
+      const token = (await shardCache[name])[id];
+      const text = token ? await window.WDVault.openToken(vault, sync.secret, token) : null;
+      return text ? JSON.parse(text) : null;
+    } catch {
+      return null;
+    }
+  }
+  /** 중개사에게 보낼 문자 초안 — 이 매물에서 아직 모르는 것만 묻는다. 보내기는 알파가 직접. */
+  function smsDraft(card, realtor) {
+    const h = card.home, b = card.building, address = addressInfo(card.id, "");
+    const asks = [card.moveIn.tenant === "있음"
+      ? `세입자 만기(${card.moveIn.when}경)와 실제로 비워 주실 수 있는 날짜`
+      : "지금 거주 상태와 입주(잔금) 가능한 날짜"];
+    if (!address.full || address.guess) asks.push("정확한 번지(재개발 구역 포함 여부 확인용)");
+    if (!b.year) asks.push("사용승인 연도");
+    if (!b.share) asks.push("대지지분");
+    asks.push("위반건축물 여부와 관리비", "가격 조정 여지");
+    return [
+      realtor.realtorCeo ? `안녕하세요 ${realtor.realtorCeo} 대표님,` : "안녕하세요,",
+      `네이버 부동산에서 ${card.title} 매물(전용 ${h.area}㎡ · ${h.floor}층 · ${eok(card.price)}, 매물번호 ${card.no}) 보고 연락드립니다.`,
+      "실거주 목적으로 알아보고 있어서 몇 가지 여쭤봐도 될까요?",
+      ...asks.map((ask, i) => `${i + 1}. ${ask}`),
+      "가능하면 이번 주에 집을 보고 싶습니다. 편하신 시간 알려 주시면 맞추겠습니다.",
+      "감사합니다.",
+    ].join("\n");
+  }
+  function realtorBox(card) {
+    const box = el("div", { class: "realtor" }, [el("p", { class: "memo-title", text: "중개사" }),
+      el("p", { class: "hint", text: syncReady() ? "불러오는 중…" : "중개사 연락처·문자 초안은 로그인하면 보여" })]);
+    if (!syncReady()) return box;
+    privateOf(card.id).then((realtor) => {
+      if (!realtor || !realtor.realtorPhone) {
+        box.replaceChildren(el("p", { class: "memo-title", text: "중개사" }), el("p", { class: "hint", text: "이 매물은 잠긴 중개사 정보가 없어." }));
+        return;
+      }
+      const W = window.WDVault, draft = smsDraft(card, realtor), sms = W.smsLink(realtor, draft);
+      box.replaceChildren(
+        el("p", { class: "memo-title", text: "중개사" }),
+        el("p", { class: "realtor-name", text: W.contactName(realtor) }),
+        el("p", { class: "realtor-line" }, W.phonesOf(realtor.realtorPhone).flatMap((phone, i) => [i ? " · " : null,
+          el("a", { href: `tel:${phone.replace(/[^0-9+]/g, "")}`, text: phone })]).filter(Boolean)),
+        realtor.realtorAddress ? el("p", { class: "realtor-line", text: realtor.realtorAddress }) : null,
+        el("div", { class: "json-row" }, [
+          el("button", { type: "button", class: "btn small ghost", text: "연락처 저장", onclick: () => {
+            W.saveContact(realtor, `${card.title} ${eok(card.price)} — 네이버 매물 ${card.no}`);
+            toast("연락처 파일을 받았어 — 열면 연락처에 추가돼");
+          } }),
+          el("button", { type: "button", class: "btn small kakao-copy", text: "문자 초안 복사", onclick: async () => {
+            toast(await W.copyText(draft) ? "문자 초안 복사했어 — 문자 앱에 붙여 넣어" : "복사 실패 — 아래 초안을 길게 눌러 복사해");
+          } }),
+          sms ? el("a", { class: "btn small ghost", href: sms, text: "문자 앱으로" }) : null,
+        ]),
+        el("details", { class: "sms-draft" }, [el("summary", { text: "문자 초안 보기" }), el("pre", { text: draft })]),
+      );
+    });
+    return box;
+  }
+
   /* ---------- 추천 종합 표(글 맨 위) — 줄을 누르면 그 카드로 ---------- */
   function summaryTable(post) {
     const head = ["#", "군", "매물", "가격", "전용", "대지 평당", "역", "구역·단계", "입주", "결론", "내 판단"];
@@ -363,6 +430,7 @@
         safeUrl(card.roadview) ? el("a", { class: "btn ghost", href: card.roadview, target: "_blank", rel: "noopener", text: "로드뷰" }) : null,
       ]),
       el("div", { class: "json-row" }, [kakaoButton(card), copyJsonButton("이 매물 JSON 복사", () => cardJson(card, post))]),
+      realtorBox(card),
       el("dl", { class: "facts" }, [
         row("집", `전용 ${h.area}㎡ · 방 ${h.rooms ?? "?"} · 욕실 ${h.baths ?? "?"} · ${h.dir || "향 ?"} · ${h.floor}층 · 엘베 ${elevator}`),
         row("건물", `${b.year || "?"}년 · ${b.structure || "구조 ?"} · ${b.households ?? "?"}세대 · 주차 ${parking} · 지분 ${b.share ?? "?"}㎡`),
