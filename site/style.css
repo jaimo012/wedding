@@ -291,3 +291,5 @@ dialog.image-viewer::backdrop { background: rgba(5, 8, 20, .8); }
 .dec.pick { background: var(--good); }
 .dec.hold { background: var(--warn); }
 .dec.drop { background: var(--bad); }
+
+.json-row { display: flex; justify-content: flex-end; margin: 4px 0; }

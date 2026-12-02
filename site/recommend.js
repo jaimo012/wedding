@@ -237,6 +237,35 @@
   }
   const won = (manwon) => (manwon ? `${Math.round(manwon).toLocaleString("ko-KR")}만` : "—");
 
+  /* ---------- JSON 복사(2026-12-02 알파) — 조사 자료 + 내 판단·의견 + 다른 사람 판단 + Chatty 메모·답변을 한 번에 ---------- */
+  function feedbackOf(id) {
+    const entry = review[id] || {};
+    return { 내판단: entry.state || "", 이유: entry.reasons || [], 의견: notes[id] || "", 판단일: entry.at || "", 남긴사람: sync.who || "" };
+  }
+  function cardJson(card, post) {
+    return {
+      글: { 날짜: post.date, 제목: post.title },
+      주소: addresses[card.id] || null,
+      매물: card,
+      Chatty: { 결론: card.verdict, 한줄: card.line, 조사메모: card.memo, 답변: card.answers || [], 경고: card.cautions || [] },
+      내피드백: feedbackOf(card.id),
+      다른사람피드백: others[card.id] || [],
+      같은구역주소: Object.fromEntries((card.sameZone || []).map((o) => [o.id, addresses[o.id] || null])),
+    };
+  }
+  function postJson(post) {
+    return { 날짜: post.date, 제목: post.title, 공지: post.notice, 군: post.tiers, 걸러진매물: post.counts,
+      전체의견: { 내의견: notes[`r:${post.date}`] || "", 다른사람: others[`r:${post.date}`] || [] },
+      카드: post.cards.map((card) => cardJson(card, post)), 복사한때: new Date().toISOString() };
+  }
+  function copyJsonButton(label, build) {
+    return el("button", { type: "button", class: "btn small ghost json-copy", text: label, onclick: async () => {
+      const text = JSON.stringify(build(), null, 2);
+      const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
+      toast(ok ? `JSON 복사했어 (${Math.round(text.length / 1000)}천 자)${syncReady() ? "" : " — 시트 연결 전이라 번지·다른 사람 판단은 빠짐"}` : "복사 실패 — 다시 눌러 줘");
+    } });
+  }
+
   /* ---------- 추천 종합 표(글 맨 위) — 줄을 누르면 그 카드로 ---------- */
   function summaryTable(post) {
     const head = ["#", "군", "매물", "가격", "전용", "대지 평당", "역", "구역·단계", "입주", "결론", "내 판단"];
@@ -290,6 +319,7 @@
         safeUrl(card.link) ? el("a", { class: "btn", href: card.link, target: "_blank", rel: "noopener", text: "매물 보기" }) : null,
         safeUrl(card.roadview) ? el("a", { class: "btn ghost", href: card.roadview, target: "_blank", rel: "noopener", text: "로드뷰" }) : null,
       ]),
+      el("div", { class: "json-row" }, copyJsonButton("이 매물 JSON 복사", () => cardJson(card, post))),
       el("dl", { class: "facts" }, [
         row("집", `전용 ${h.area}㎡ · 방 ${h.rooms ?? "?"} · 욕실 ${h.baths ?? "?"} · ${h.dir || "향 ?"} · ${h.floor}층 · 엘베 ${elevator}`),
         row("건물", `${b.year || "?"}년 · ${b.structure || "구조 ?"} · ${b.households ?? "?"}세대 · 주차 ${parking} · 지분 ${b.share ?? "?"}㎡`),
@@ -324,6 +354,7 @@
     const main = $("#main");
     main.replaceChildren();
     if (post.notice) main.append(el("div", { class: "notice" }, [el("p", { class: "memo-title", text: "꼭 알아야 할 것" }), richText(post.notice)]));
+    main.append(el("div", { class: "json-row" }, copyJsonButton("이 글 전체 JSON 복사", () => postJson(post))));
     main.append(summaryTable(post));
     const grid = el("div", { class: "cards" });
     let tier = null;
