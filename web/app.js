@@ -563,6 +563,8 @@
     addresses = syncReady() && window.WDVault ? await window.WDVault.openVault(data?.vault, sync.secret) : {};
   }
   const syncReady = () => Boolean(FEEDBACK_URL && sync.who && sync.secret);
+  // 저장본과 합쳐 저장(다른 탭의 로그인을 안 지움) — vault.js
+  const saveSync = (sent = []) => (window.WDVault ? window.WDVault.saveSync(sync, sent) : save(STORE.sync, sync));
   async function callSheet(body) {
     const response = await fetch(FEEDBACK_URL, { method: "POST", body: JSON.stringify({ secret: sync.secret, ...body }) });
     const result = await response.json();
@@ -572,7 +574,7 @@
   function queueSync(id) {
     if (!FEEDBACK_URL) return;
     if (!sync.pending.includes(id)) sync.pending.push(id);
-    save(STORE.sync, sync);
+    saveSync();
     if (!syncReady()) return;
     clearTimeout(queueSync.timer);
     queueSync.timer = setTimeout(flushSync, 1200);
@@ -582,8 +584,7 @@
     const ids = [...sync.pending];
     try {
       await callSheet({ action: "save", who: sync.who, rows: ids.map(feedbackRow) });
-      sync.pending = sync.pending.filter((id) => !ids.includes(id));
-      save(STORE.sync, sync);
+      saveSync(ids);
       $("#syncState").textContent = `시트 저장됨 · ${sync.who}`;
     } catch (error) {
       $("#syncState").textContent = "시트 저장 실패 — 다음에 다시 보낼게";
@@ -609,14 +610,12 @@
     Object.assign(sync, answer);
     // 지금까지 이 브라우저에 남긴 판단·의견을 한 번에 올린다
     sync.pending = [...new Set([...sync.pending, ...Object.keys(review), ...Object.keys(notes)])];
-    save(STORE.sync, sync);
+    saveSync();
     try {
       await callSheet({ action: "list" });
-      toast(`로그인했어 — ${sync.who} 이름으로 시트에 저장할게`);
       await flushSync();
-      await loadOthers();
-      await unlockAddresses();
-      refresh();
+      // 새로 불러와야 번지·중개사·다른 사람 판단이 화면 전체에 다 풀린다(2026-12-02 알파: 로그인해도 주소 복사가 막힘)
+      location.reload();
     } catch (error) {
       toast("로그인 실패 — 비밀번호를 다시 확인해");
       $("#syncState").textContent = "로그인 실패";
@@ -1323,6 +1322,7 @@
   }
   async function start() {
     bindInputs(); sparkle();
+    window.WDVault?.watchLogin(sync); // 다른 탭(추천 게시판)에서 로그인하면 이 탭도 새로 불러온다
     try {
       const response = await fetch(`data.json?ts=${Date.now()}`, { cache: "no-store" });
       data = await response.json();
