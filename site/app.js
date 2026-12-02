@@ -624,6 +624,8 @@
       item.value?.land || item.value?.area ? el("div", { class: "reason", text: item.value.text }) : null,
       /사전검토/.test(`${item.zoneName || ""} ${item.zoneType || ""} ${item.zoneStage || ""}`)
         ? el("div", { class: "note warn-note", text: "⚠ 사전검토 단계 — 구역 경계·사업 방식이 아직 안 정해졌어. 경계가 바뀌거나 사업이 멈출 수 있어 신중히." }) : null,
+      /가로|소규모|모아|자율주택|재건축/.test(item.zoneType || "")
+        ? el("div", { class: "note warn-note", text: "⚠ 중도 하차 어려움 — 조합설립인가가 나면 사실상 팔 수 없어(산 사람은 조합원이 못 됨). 아파트 될 때까지 들고 갈 집인지 생각해." }) : null,
       facts, detailFacts, zoneLine,
       d?.drops?.length ? el("div", { class: "note warn-note", text: `상세 탈락: ${d.drops.join(" · ")}` }) : null,
       item.roadview ? el("div", { class: `reason${item.roadview.grade === "좋음" ? " good-text" : ""}`, text: `로드뷰 ${item.roadview.grade}: ${item.roadview.note}` }) : null,

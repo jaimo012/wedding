@@ -151,3 +151,7 @@ textarea { width: 100%; margin-top: 10px; font: inherit; font-size: 16px; color:
 
 /* JSON 복사 버튼 줄 */
 .json-row { display: flex; justify-content: flex-end; margin: 6px 0; }
+
+/* 논의 기록(질문 → 답) */
+.thread-title { margin: 14px 0 0; }
+.ask { margin: 2px 0 6px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--card); border-radius: 6px; font-weight: 700; }
