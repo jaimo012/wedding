@@ -279,22 +279,54 @@
     lines.push("END:VCARD");
     return lines.join("\r\n");
   }
-  /** 연락처 파일 받기 — 휴대폰에서 열면 '연락처에 추가' 화면이 뜬다. */
-  function saveContact(realtor, note = "") {
-    const blob = new Blob([vcard(realtor, note)], { type: "text/vcard;charset=utf-8" });
+  /** 안드로이드 주소록 '새 연락처' 화면을 칸을 채운 채로 여는 주소(Intent ACTION_INSERT, ContactsContract.Intents.Insert 칸 이름). */
+  function androidContactUrl(realtor, note = "") {
+    const phones = phonesOf(realtor.realtorPhone);
+    const first = phones.find((p) => p.startsWith("01")) || phones[0] || "";
+    const second = phones.find((p) => p !== first) || "";
+    const typeOf = (phone) => (phone.startsWith("01") ? 2 : 3); // 2 = 휴대폰, 3 = 직장
+    const text = (key, value) => (value ? `S.${key}=${encodeURIComponent(value)};` : "");
+    return "intent:#Intent;action=android.intent.action.INSERT;type=vnd.android.cursor.dir/raw_contact;"
+      + text("name", contactName(realtor))
+      + text("phone", first) + (first ? `i.phone_type=${typeOf(first)};` : "")
+      + text("secondary_phone", second) + (second ? `i.secondary_phone_type=${typeOf(second)};` : "")
+      + text("company", realtor.realtor) + text("postal", realtor.realtorAddress) + text("notes", note) + "end";
+  }
+  /**
+   * 주소록에 추가(2026-12-03 알파: "파일 말고 주소록을 열어서 내용을 넣어 줘").
+   * 안드로이드 = 주소록 앱의 새 연락처 화면을 채워서 연다 / 아이폰 = 사파리가 연락처 카드를 띄운다('새로운 연락처 생성' 한 번)
+   * / PC = 연락처 파일로 받는다. 돌려주는 값: "android" | "ios" | "file".
+   */
+  function openContact(realtor, note = "") {
+    const agent = navigator.userAgent;
+    if (/Android/i.test(agent)) {
+      location.href = androidContactUrl(realtor, note);
+      return "android";
+    }
+    const url = URL.createObjectURL(new Blob([vcard(realtor, note)], { type: "text/vcard;charset=utf-8" }));
+    if (/iPhone|iPad|iPod/i.test(agent)) {
+      location.href = url;
+      return "ios";
+    }
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
+    link.href = url;
     link.download = `${contactName(realtor).replace(/[\\/:*?"<>|]/g, "")}.vcf`;
     document.body.append(link);
     link.click();
-    setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1500);
+    setTimeout(() => { URL.revokeObjectURL(url); link.remove(); }, 1500);
+    return "file";
   }
+  const CONTACT_TOAST = {
+    android: "주소록을 열었어 — 내용 확인하고 저장만 눌러",
+    ios: "연락처 카드가 열려 — '새로운 연락처 생성'을 눌러",
+    file: "PC라 연락처 파일로 받았어 — 휴대폰에서 누르면 주소록에 바로 넣을 수 있어",
+  };
   /** 문자 앱 열기 주소 — 휴대폰 번호(01…)가 있을 때만(유선 번호는 문자를 못 받는다). 보내기는 알파가 직접 누른다. */
   function smsLink(realtor, body) {
     const phone = phonesOf(realtor.realtorPhone).find((p) => p.startsWith("01")) || "";
     return phone ? `sms:${phone.replace(/[^0-9+]/g, "")}${/iPhone|iPad/.test(navigator.userAgent) ? "&" : "?"}body=${encodeURIComponent(body)}` : "";
   }
   if (typeof window !== "undefined") window.WDVault = { openVault, openToken, copyText, login, saveSync, watchLogin, kakaoText, splitMemo,
-    contactName, phonesOf, vcard, saveContact, smsLink };
-  if (typeof module !== "undefined") module.exports = { openVault, openToken, secretFromPassword };
+    contactName, phonesOf, vcard, openContact, androidContactUrl, CONTACT_TOAST, smsLink };
+  if (typeof module !== "undefined") module.exports = { openVault, openToken, secretFromPassword, androidContactUrl, vcard, contactName };
 })();
