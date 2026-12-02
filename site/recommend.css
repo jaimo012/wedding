@@ -97,3 +97,37 @@ textarea { width: 100%; margin-top: 10px; font: inherit; font-size: 16px; color:
 .toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--card);
   padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; z-index: 10; }
 .foot { max-width: 640px; margin: 0 auto; padding: 8px 16px 28px; font-size: 12px; color: var(--mute); }
+
+/* 주소 줄 — 복사해서 재개발닷컴·카카오맵에 바로 검색 */
+.addr { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; padding: 8px 10px; background: var(--bg); border-radius: 10px; }
+.addr-text { flex: 1; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.addr .btn { flex: none; }
+
+/* 추천 종합 표 — 휴대폰은 옆으로 밀어서 본다(매물 칸 고정) */
+.summary { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px; margin: 10px 0 6px; }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -12px; padding: 0 12px; }
+.summary table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 13px; }
+.summary th, .summary td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.summary thead th { color: var(--mute); font-weight: 700; font-size: 12px; }
+.summary tbody tr { cursor: pointer; }
+.summary tbody tr:hover, .summary tbody tr:focus { background: var(--accent-soft); outline: none; }
+.summary tbody th { position: sticky; left: -12px; background: var(--card); font-weight: 800; }
+.summary .num { text-align: right; font-variant-numeric: tabular-nums; }
+.summary .badge { font-size: 11px; padding: 2px 7px; }
+
+/* PC 화면(넓은 화면) — 가운데 넓게, 카드 두 줄, 위 막대도 같은 폭 */
+@media (min-width: 900px) {
+  body { font-size: 15px; }
+  main, .foot { max-width: 1180px; }
+  main { padding: 18px 24px 32px; }
+  .top { padding-left: max(24px, calc((100vw - 1180px) / 2 + 24px)); padding-right: max(24px, calc((100vw - 1180px) / 2 + 24px)); }
+  .sync-bar { padding-left: max(24px, calc((100vw - 1180px) / 2 + 24px)); padding-right: max(24px, calc((100vw - 1180px) / 2 + 24px)); }
+  .top h1 { font-size: 20px; }
+  .post-list { grid-template-columns: repeat(2, 1fr); }
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .cards .rcard { margin: 0; }
+  .tier-head { grid-column: 1 / -1; margin: 18px 4px 0; }
+  .summary table { min-width: 0; font-size: 14px; }
+  .summary { padding: 16px 18px; }
+  .notice { font-size: 15px; }
+}

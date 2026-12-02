@@ -118,7 +118,28 @@
       return text.split(",")[0].replace(/^(서울특별시|서울시|경기도)\s+(\S+[시군]\s+)?\S+[구시군]\s+/, "").trim();
     }
     // 매매: 상세에서 지번을 얻었으면 지번, 아니면 동까지만(네이버가 지번을 가린 매물)
-    return item.detail?.jibun || item.dong || "";
+    return addresses[item.id] || item.dong || "";
+  }
+  /** 재개발닷컴·카카오맵 검색에 그대로 붙일 주소. 매매는 잠긴 주소를 못 풀면 '구 동'까지만(full=false). */
+  function addressOf(item) {
+    const region = String(item.region || "").replace("서울시", "서울특별시");
+    if (item.kind === "auction") {
+      const full = item.jibun ? `${region} ${item.jibun}` : String(item.title || "").split(",")[0];
+      return { text: full.trim(), full: true };
+    }
+    if (addresses[item.id]) return { text: addresses[item.id], full: true };
+    return { text: `${region} ${item.dong || ""}`.trim(), full: false };
+  }
+  function addressRow(item) {
+    const { text, full } = addressOf(item);
+    if (!text) return null;
+    return el("div", { class: "addr" },
+      el("span", { class: "addr-text", text: full ? text : `${text} (번지는 시트 연결하면 보여)` }),
+      el("button", { type: "button", class: "addr-copy", text: "주소 복사", onclick: async (event) => {
+        event.stopPropagation();
+        const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
+        toast(ok ? `'${text}' 복사했어 — 재개발닷컴 검색창에 붙여 넣어` : "복사 실패 — 길게 눌러 직접 복사해");
+      } }));
   }
   function jaegebalLink(item, label = "재개발닷컴") {
     // 지번 검색으로 이미 찾은 페이지가 있으면 그 필지 페이지로 바로 간다
@@ -130,7 +151,7 @@
       title: term ? `'${term}' 을 복사하고 재개발닷컴을 열어` : "재개발닷컴 열기",
       onclick: () => {
         if (!term) return;
-        const dongOnly = item.kind === "villa" && !item.detail?.jibun;
+        const dongOnly = item.kind === "villa" && !addresses[item.id];
         const done = () => toast(`'${term}' 복사했어 — 재개발닷컴 검색창에 붙여 넣어${dongOnly ? " (지번이 가려진 매물이라 동까지만)" : ""}`);
         if (navigator.clipboard) navigator.clipboard.writeText(term).then(done, () => toast(`재개발닷컴에서 '${term}' 검색해`));
         else toast(`재개발닷컴에서 '${term}' 검색해`);
@@ -370,7 +391,7 @@
   function feedbackRow(id) {
     const item = findItem(id) || {}, entry = review[id] || {};
     return {
-      id, kind: item.kind || entry.kind || "", title: item.detail?.jibun || item.title || entry.title || "", region: item.region || "",
+      id, kind: item.kind || entry.kind || "", title: addresses[item.id] || item.title || entry.title || "", region: item.region || "",
       price: item.priceManwon ?? null, areaSqm: item.areaSqm ?? null, floor: item.floor || item.floorNo || "",
       zone: item.zone || "", zoneName: item.zoneName || "", stageClass: item.stageClass || "", early: item.early || "",
       autoVerdict: [item.verdict, analysisOf(item)?.status ? `상세 ${analysisOf(item).status}` : ""].filter(Boolean).join(" / "),
@@ -384,6 +405,11 @@
   const FEEDBACK_URL = "https://script.google.com/macros/s/AKfycbykqad3GBN7p0WYdmVQBMWB_G_tcAqiB03GzulpMRhbpfekLQxhEfZMJ5U9SfmDIp9x/exec";
   const sync = load(STORE.sync, { who: "", secret: "", pending: [] });
   let others = {}; // 매물ID → [{who, decision, reasons, note, at}]
+  // 매물 주소(번지)는 공개 자료에 잠겨 있다 — '시트 연결'한 브라우저만 비밀 문구로 푼다(vault.js). 경매 주소는 법원 공개라 그대로.
+  let addresses = {};
+  async function unlockAddresses() {
+    addresses = syncReady() && window.WDVault ? await window.WDVault.openVault(data?.vault, sync.secret) : {};
+  }
   const syncReady = () => Boolean(FEEDBACK_URL && sync.who && sync.secret);
   async function callSheet(body) {
     const response = await fetch(FEEDBACK_URL, { method: "POST", body: JSON.stringify({ secret: sync.secret, ...body }) });
@@ -438,6 +464,8 @@
       toast(`시트 연결됐어 — ${sync.who} 이름으로 저장할게`);
       await flushSync();
       await loadOthers();
+      await unlockAddresses();
+      refresh();
     } catch (error) {
       toast("연결 실패 — 비밀 문구를 다시 확인해");
       $("#syncState").textContent = "시트 연결 실패";
@@ -540,10 +568,11 @@
     ) : null;
     return [
       el("div", { class: "card-top" }, topBadges(item)),
-      el("h3", { text: d?.jibun || item.title || item.dong }),
-      el("div", { class: "sub", text: d?.jibun ? `${item.region} · ${item.title}` : item.region }),
+      el("h3", { text: item.title || item.dong }),
+      addressRow(item),
       el("div", { class: "price" }, priceText(item)),
       (item.priceHistory || []).length > 1 ? el("div", { class: "reason", text: `가격 이력 ${historyLine(item)}` }) : null,
+      item.value?.land || item.value?.area ? el("div", { class: "reason", text: item.value.text }) : null,
       facts, detailFacts, zoneLine,
       d?.drops?.length ? el("div", { class: "note warn-note", text: `상세 탈락: ${d.drops.join(" · ")}` }) : null,
       item.roadview ? el("div", { class: `reason${item.roadview.grade === "좋음" ? " good-text" : ""}`, text: `로드뷰 ${item.roadview.grade}: ${item.roadview.note}` }) : null,
@@ -682,6 +711,7 @@
         el("button", { class: "detail-close", type: "button", "aria-label": "닫기", text: "✕", onclick: () => dialog.close() })),
       el("h2", { id: "detailTitle", text: isVilla ? (item.title || item.dong) : `${item.caseNo}${item.itemNo ? ` [${item.itemNo}]` : ""}` }),
       el("div", { class: "sub", text: isVilla ? item.region : item.title }),
+      addressRow(item),
       el("div", { class: "detail-price" },
         el("span", { class: "price", text: priceText(item) }),
         isVilla ? null : el("small", { text: ` 감정 ${manwonLabel(item.appraisal / 10000)} · ${item.ratio ?? "-"}%` }),
@@ -696,7 +726,7 @@
         d.drops?.length ? el("div", { class: "note warn-note", text: `탈락: ${d.drops.join(" · ")}` }) : null,
         d.checks?.length ? el("div", { class: "note", text: `확인할 것: ${d.checks.join(" · ")}` }) : null,
         kv([
-          ["지번", d.jibun || "비공개(중개사 문의)"], ["준공", d.builtYear ? `${d.builtYear}년 (${new Date().getFullYear() - d.builtYear}년차)` : ""],
+          ["주소", addressOf(item).full ? addressRow(item) : "시트 연결하면 보여(번지 비공개 매물은 중개사 문의)"], ["준공", d.builtYear ? `${d.builtYear}년 (${new Date().getFullYear() - d.builtYear}년차)` : ""],
           ["구조·용도", [d.structure, d.purpose].filter(Boolean).join(" · ")], ["세대·층수", [d.households ? `${d.households}세대` : "", d.floors ? `지상 ${d.floors}층` : ""].filter(Boolean).join(" · ")],
           ["엘리베이터", d.elevators === undefined ? "" : d.elevators ? `${d.elevators}대` : "없음"],
           ["주차", [d.parkingCount !== undefined ? `${d.parkingCount}대` : "", d.parking === "N" ? "주차 불가" : d.parking === "Y" ? "주차 가능" : ""].filter(Boolean).join(" · ")],
@@ -1161,6 +1191,7 @@
       const response = await fetch(`data.json?ts=${Date.now()}`, { cache: "no-store" });
       data = await response.json();
       data.villa = data.villa || []; data.auction = data.auction || []; data.gone = data.gone || [];
+      await unlockAddresses();
     } catch (error) {
       $("#updated").textContent = "데이터를 못 불러왔어 — 잠시 뒤 새로고침해 봐";
       return;
