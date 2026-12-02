@@ -134,9 +134,16 @@ class FeedbackRuleTest(unittest.TestCase):
         self.assertTrue(any(p == -2 and "역세권 장기전세" in t for p, t in items))
         self.assertFalse(any("역세권 장기전세" in t for _, t in self.base("묵동 243-7", "모아타운", "대상지선정")))
 
+    def test_lock_in_penalty_and_caution(self):
+        items = self.base("묵동 243-7", "모아타운", "대상지선정")
+        self.assertTrue(any(p == -2 and "중도 하차" in t for p, t in items))
+        soon = cautions("대조동 89", "모아타운 / 가로주택정비사업", "관리지역고시 / 조합설립인가추진중(연번부여)")
+        self.assertTrue(any("중도 하차" in c and "인가가 가까워" in c for c in soon))
+        self.assertFalse(any("중도 하차" in t for _, t in self.base("중화6구역", "신속통합기획", "기획완료")))
+
     def test_pre_review_caution(self):
         self.assertEqual(len(cautions("중동 112", "장기전세주택", "사전검토")), 1)
-        self.assertEqual(cautions("묵동 243-7", "모아타운", "대상지선정"), [])
+        self.assertEqual(cautions("중화6구역", "신속통합기획", "기획완료"), [])
 
 
 class CashTest(unittest.TestCase):

@@ -25,6 +25,12 @@ NOT_HOUSING_TEXT = re.compile(
 # 알파 기준(2026-12-02): 역세권 장기전세 계열은 임대(장기전세) 비율이 높아 사업성이 낮은 곳이 많다 → 감점
 STATION_RENTAL = re.compile(r"역세권|장기전세")
 STATION_RENTAL_PENALTY = -2
+# 알파 기준(2026-12-02): 모아·가로·소규모는 조합설립인가 뒤엔 조합원 지위를 넘길 수 없어(투기과열지구) 사실상 못 판다
+#   → '살다가 단계 오르면 매도' 전략에서 중도 하차가 어렵다 = 위험. 감점 + 경고.
+LOCK_IN_PENALTY = -2
+LOCK_IN_CAUTION = ("중도 하차 어려움 — 모아·가로·소규모는 조합설립인가가 나면 팔아도 산 사람이 조합원이 못 돼(현금청산) "
+                   "사실상 아파트 될 때까지 들고 가는 집이야(예외: 10년 보유·5년 거주 등).")
+LOCK_IN_SOON = "조합설립인가추진"  # 단계에 이 말이 있으면 인가가 가까움
 # 알파 기준(2026-12-02): '사전검토' 단계는 구역 경계·사업 방식이 안 정해졌다 → 감점 없이 눈에 띄게 경고
 PRE_REVIEW = "사전검토"
 PRE_REVIEW_CAUTION = ("사전검토 단계 — 구역 경계·사업 방식(조합 재개발인지)이 아직 안 정해졌어. "
@@ -96,9 +102,20 @@ def region_tier(region: str, rules: dict[str, Any], station_dists: dict[str, flo
     return 2 if any(gu in region.split() for gu in tiers.get("2군_서울구", [])) else 1
 
 
+def lock_in(zone_type: str) -> bool:
+    """중도 하차가 어려운 사업 유형(모아·가로·소규모·재건축 — 조합설립인가 뒤 양도 제한)."""
+    return bool(SMALL_TYPES.search(str(zone_type or "")) or "재건축" in str(zone_type or ""))
+
+
 def cautions(zone_name: str, zone_type: str, stage: str) -> list[str]:
-    """카드 맨 위에 크게 띄울 경고(점수와 별개). 지금은 '사전검토' 단계 하나."""
-    return [PRE_REVIEW_CAUTION] if PRE_REVIEW in f"{zone_name} {zone_type} {stage}" else []
+    """카드 맨 위에 크게 띄울 경고(점수와 별개): '사전검토' 단계, 중도 하차가 어려운 모아·가로."""
+    found = []
+    if PRE_REVIEW in f"{zone_name} {zone_type} {stage}":
+        found.append(PRE_REVIEW_CAUTION)
+    if lock_in(zone_type):
+        soon = " 지금 '조합설립인가 추진 중'이라 인가가 가까워 — 2년 실거주를 채우기 전에 막힐 수 있어." if LOCK_IN_SOON in str(stage) else ""
+        found.append(LOCK_IN_CAUTION + soon)
+    return found
 
 
 def _number(value: Any) -> float | None:
@@ -162,6 +179,8 @@ def score_items(row: dict[str, Any], detail: dict[str, Any], extra: dict[str, An
     zone = extra.get("구역") or {}
     if STATION_RENTAL.search(f"{zone.get('이름', '')} {zone.get('유형', '')}"):
         add((STATION_RENTAL_PENALTY, "역세권 장기전세 계열 — 임대 비율이 높아 사업성이 낮은 곳이 많아(알파 기준). 사업 방식도 확인 필요"))
+    if lock_in(zone.get("유형", "")):
+        add((LOCK_IN_PENALTY, "중도 하차 어려움 — 조합설립인가 뒤엔 팔기 어려워 장기 보유용(알파 기준)"))
     value = extra.get("가격분석") or {}
     if value.get("compare") == "싼 편":
         add((1, f"대지 평당가가 같은 구역 매물보다 쌈({value['land']:,}만 vs 중앙값 {value['zoneMedian']:,}만)"))

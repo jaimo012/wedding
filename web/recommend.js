@@ -333,7 +333,11 @@
         row("예산", card.budget === "빠듯" ? "빠듯 — 예산 상한 근처" : "여유"),
       ]),
       card.memo ? el("div", { class: "memo" }, [el("p", { class: "memo-title", text: "Chatty 조사 메모" }), richText(card.memo)]) : null,
-      ...(card.answers || []).map((a) => el("div", { class: "memo answer" }, [el("p", { class: "memo-title", text: `Chatty 답변 · ${a.at}` }), richText(a.text)])),
+      (card.answers || []).length ? el("p", { class: "memo-title thread-title", text: `논의 기록 ${card.answers.length}건 — 질문·피드백과 Chatty 답이 쌓여` }) : null,
+      ...(card.answers || []).map((a) => el("div", { class: "memo answer" }, [
+        el("p", { class: "memo-title", text: `${a.q ? "알파 질문 → Chatty 답" : "Chatty 답변"} · ${a.at}` }),
+        a.q ? el("p", { class: "ask", text: `Q. ${a.q}` }) : null,
+        richText(a.text)])),
       section("추천 이유", card.pros, true),
       section("걸리는 점", card.cons, true),
       section("확인할 것", card.checks),

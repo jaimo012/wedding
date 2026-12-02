@@ -118,13 +118,15 @@ def save_post(cards: list[dict[str, Any]], counts: dict[str, int], today: date, 
 
 
 def fill(day: str, notice: str | None = None, no: str | None = None, verdict: str | None = None,
-         line: str | None = None, memo: str | None = None, answer: str | None = None) -> list[str]:
-    """Chatty 칸 채우기. answer 는 알파 피드백 질문에 대한 답(쌓인다). 공개 검사에 걸리면 저장하지 않고 문제 목록을 돌려준다."""
+         line: str | None = None, memo: str | None = None, answer: str | None = None,
+         ask: str | None = None) -> list[str]:
+    """Chatty 칸 채우기. answer 는 알파 질문·피드백에 대한 답(쌓인다). ask 를 주면 그 답이 어떤 질문에 대한 것인지
+    같이 남긴다 — 대화에서 이 매물을 두고 나눈 논의도 카드에 계속 쌓는다(2026-12-02 알파). 공개 검사에 걸리면 저장 안 함."""
     post = load_post(day)
     if post is None:
         return [f"{day} 글이 없음 — 먼저 naver_land.recommend 를 돌려"]
     lots = [c.get("_lot", "") for c in post["cards"]]
-    texts = [t for t in (notice, line, memo, answer) if t]
+    texts = [t for t in (notice, line, memo, answer, ask) if t]
     problems = [p for text in texts for p in public_problems(text, lots)]
     if verdict and verdict not in VERDICTS:
         problems.append(f"결론은 {VERDICTS} 중 하나")
@@ -140,7 +142,10 @@ def fill(day: str, notice: str | None = None, no: str | None = None, verdict: st
             if value is not None:
                 card[key] = value
         if answer:
-            card.setdefault("answers", []).append({"at": date.today().isoformat(), "text": answer})
+            entry = {"at": date.today().isoformat(), "text": answer}
+            if ask:
+                entry["q"] = ask
+            card.setdefault("answers", []).append(entry)
     post_path(day).write_text(json.dumps(post, ensure_ascii=False, indent=1), encoding="utf-8")
     return []
 
@@ -168,7 +173,8 @@ def site_posts(posts_dir: Path = POSTS_DIR, addresses: dict[str, str] | None = N
                 if card.get(key) and public_problems(card[key], lots):
                     log.warning("%s %s 의 %s 에 공개 불가 내용 — 가림", post["date"], card["no"], key)
                     card[key] = "(공개할 수 없는 내용이 있어 가렸어)"
-            card["answers"] = [a for a in card.get("answers", []) if not public_problems(a.get("text", ""), lots)]
+            card["answers"] = [a for a in card.get("answers", [])
+                               if not public_problems(a.get("text", "") + " " + a.get("q", ""), lots)]
             if addresses is not None:
                 addresses[card["id"]] = full_address(card.get("region", ""), card.get("_lot", ""))
                 for other in card.get("sameZone", []):
@@ -193,9 +199,10 @@ def main(argv: list[str] | None = None) -> int:
     filler.add_argument("--verdict", choices=VERDICTS)
     filler.add_argument("--line")
     filler.add_argument("--memo")
-    filler.add_argument("--answer", help="알파 피드백 질문에 대한 Chatty 답(카드에 쌓인다)")
+    filler.add_argument("--answer", help="알파 피드백·질문에 대한 Chatty 답(카드에 쌓인다)")
+    filler.add_argument("--ask", help="그 답이 어떤 질문에 대한 것인지(대화 논의를 카드에 남길 때)")
     args = parser.parse_args(argv)
-    problems = fill(args.date, args.notice, args.card, args.verdict, args.line, args.memo, args.answer)
+    problems = fill(args.date, args.notice, args.card, args.verdict, args.line, args.memo, args.answer, args.ask)
     if problems:
         log.error("[게시판] 저장 안 함: %s", " / ".join(problems))
         return 2
