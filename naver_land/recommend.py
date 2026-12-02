@@ -23,7 +23,7 @@ from naver_land.move_in import move_in
 from naver_land.price_analysis import analyze, zone_land_medians
 from naver_land.recommend_card import TIER_NAMES, render_report
 from naver_land.recommend_post import save_post
-from naver_land.recommend_rules import SALE_NO, cash_needed, housing_problem, load_rules, region_tier, sale_rule, score_items
+from naver_land.recommend_rules import SALE_NO, cash_needed, cautions, housing_problem, load_rules, region_tier, sale_rule, score_items
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VILLA = PROJECT_ROOT / "data" / "villa"
@@ -98,6 +98,7 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
             "군": region_tier(row.get("지역", ""), rules, station_distances(row, tier_points or {})), "연식": year, "최근연식기준": rules["최근연식_사용승인연도"], "가격": price,
             "돈": cash_needed(price, year, rules), "입주": move_in(detail, date.fromisoformat(rules["입주마감"]), today),
             "로드뷰등급": roadview.get("등급", ""), "로드뷰평": roadview.get("평", ""), "피드백": feedback}
+    card["경고"] = cautions(zone["이름"], zone["유형"], zone["단계"])
     card["가격분석"] = analyze(price, row.get("전용㎡"), detail.get("대지지분㎡"), (zone_medians or {}).get(zone["이름"]))
     card["점수항목"] = score_items(row, detail, card)
     card["점수"] = sum(points for points, _ in card["점수항목"])

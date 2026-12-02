@@ -131,3 +131,8 @@ textarea { width: 100%; margin-top: 10px; font: inherit; font-size: 16px; color:
   .summary { padding: 16px 18px; }
   .notice { font-size: 15px; }
 }
+
+/* 경고(사전검토 등) — 카드 맨 위에 눈에 띄게 */
+.caution { margin: 10px 0 2px; padding: 10px 12px; border-radius: 12px; font-size: 14px; font-weight: 700; line-height: 1.5;
+  color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent); }
+.summary td .badge + .badge { margin-left: 4px; }

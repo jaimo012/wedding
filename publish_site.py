@@ -17,6 +17,7 @@ import json
 import re
 import shutil
 import sys
+import unicodedata
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from auction.court_docs import doc_path
 from auction.doc_analysis import analyze
 from naver_land.price_analysis import analyze as price_value
 from naver_land.price_analysis import zone_land_medians
-from naver_land.site_vault import build_vault, full_address
+from naver_land.site_vault import Sealer, build_vault, full_address
 from naver_land.zone_tag import classify_stage
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -39,6 +40,32 @@ GONE_KEEP_DAYS = 30
 AUCTION_DIR = PROJECT_ROOT / "data" / "auction"
 WEB_FILES = ("index.html", "style.css", "app.js", "recommend.html", "recommend.css", "recommend.js", "vault.js")
 SAFE_LINK = re.compile(r"^https://[\w.-]+/")
+
+
+PRIVATE_DETAIL_KEYS = ("realtor", "realtorCeo", "realtorAddress", "realtorPhone", "realtorRegNo", "description")
+PRIVATE_DIR_NAME = "private"
+PHONE_LIKE = re.compile(r"(?<!\d)0\d{1,2}[-\s.)]*\d{3,4}[-\s.]*\d{4}(?!\d)")
+
+
+def mask_contacts(text: str) -> str:
+    """공개 칸의 전화번호를 가린다. 𝟬𝟭𝟬 같은 꾸민 숫자도 보통 숫자로 바꿔서 잡는다."""
+    return PHONE_LIKE.sub("[번호]", unicodedata.normalize("NFKC", str(text or "")))
+
+
+def shard_of(item_id: str) -> str:
+    """잠긴 조각 파일 이름 — 매물번호 끝 두 자리(00~99). 브라우저도 같은 규칙으로 고른다."""
+    digits = "".join(ch for ch in item_id if ch.isdigit())
+    return (digits[-2:] or "00").rjust(2, "0")
+
+
+def write_private_shards(shards: dict[str, dict[str, str]]) -> None:
+    """site/private/NN.json 을 새로 쓴다(지난번 조각은 지운다)."""
+    folder = SITE_DIR / PRIVATE_DIR_NAME
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, items in shards.items():
+        (folder / f"{name}.json").write_text(json.dumps(items, separators=(",", ":")), encoding="utf-8")
 
 
 def feedback_secret() -> str:
@@ -373,13 +400,24 @@ def main() -> int:
         gone = [g for g in gone if g["id"].split(":", 1)[1] in villa_ids]
     # 매물 지번은 공개로 싣지 않는다 — '시트 연결'한 브라우저만 풀리게 잠근다(naver_land.site_vault, 경매 주소는 법원 공개라 그대로)
     secret = feedback_secret()
+    sealer = Sealer(secret) if secret else None
     addresses = {}
+    shards: dict[str, dict[str, str]] = {}
     for item in villa:
         lot = (item["detail"] or {}).pop("jibun", "") if item["detail"] else ""
         if lot:
             addresses[item["id"]] = full_address(item.get("region", ""), lot)
+        # 중개사 연락처·설명 글(이름·전화가 섞여 있다)은 잠가서 조각 파일로 — 상세를 열 때 그 조각만 받아 푼다(2026-12-02 알파)
+        private = {key: item["detail"].pop(key) for key in PRIVATE_DETAIL_KEYS if item["detail"] and item["detail"].get(key)}
+        if private and sealer:
+            shards.setdefault(shard_of(item["id"]), {})[item["id"]] = sealer.seal(json.dumps(private, ensure_ascii=False))
+        if item["detail"] and item["detail"].get("headline"):
+            item["detail"]["headline"] = mask_contacts(item["detail"]["headline"])
+        item["feature"] = mask_contacts(item.get("feature", ""))
+    write_private_shards(shards)
     data = {
-        "vault": build_vault(addresses, secret),
+        "vault": build_vault(addresses, secret, sealer),
+        "privateShards": bool(shards),
         "updated": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "today": date.today().isoformat(),
         "mode": mode,
@@ -403,7 +441,7 @@ def main() -> int:
     post_addresses: dict[str, str] = {}
     posts = site_posts(addresses=post_addresses)
     (SITE_DIR / "recommend.json").write_text(json.dumps({"updated": data["updated"], "posts": posts,
-                                                         "vault": build_vault(post_addresses, secret)},
+                                                         "vault": build_vault(post_addresses, secret, sealer)},
                                                         ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (SITE_DIR / "data.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (SITE_DIR / ".nojekyll").write_text("", encoding="utf-8")

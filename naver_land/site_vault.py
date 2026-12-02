@@ -55,14 +55,26 @@ def open_sealed(token: str, key: bytes) -> str:
     return bytes(a ^ b for a, b in zip(cipher, _keystream(key, nonce, len(cipher)))).decode("utf-8")
 
 
-def build_vault(entries: dict[str, str], secret: str) -> dict[str, Any] | None:
+class Sealer:
+    """한 번 만든 키로 여러 칸을 잠근다(사이트 한 번 만들 때 하나 — 브라우저도 키를 한 번만 만든다)."""
+
+    def __init__(self, secret: str) -> None:
+        self.salt = os.urandom(16)
+        self.key = derive_key(secret, self.salt)
+
+    def meta(self) -> dict[str, Any]:
+        return {"v": 1, "salt": base64.b64encode(self.salt).decode("ascii"), "iter": ITERATIONS}
+
+    def seal(self, text: str) -> str:
+        return seal(text, self.key)
+
+
+def build_vault(entries: dict[str, str], secret: str, sealer: Sealer | None = None) -> dict[str, Any] | None:
     """{매물ID: 주소} → 사이트에 싣는 잠긴 칸. 비밀 문구가 없으면 None(주소를 아예 안 싣는다)."""
     if not secret or not entries:
         return None
-    salt = os.urandom(16)
-    key = derive_key(secret, salt)
-    return {"v": 1, "salt": base64.b64encode(salt).decode("ascii"), "iter": ITERATIONS,
-            "items": {item_id: seal(text, key) for item_id, text in entries.items() if text}}
+    sealer = sealer or Sealer(secret)
+    return {**sealer.meta(), "items": {item_id: sealer.seal(text) for item_id, text in entries.items() if text}}
 
 
 def full_address(region: str, lot: str) -> str:

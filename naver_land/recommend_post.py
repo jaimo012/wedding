@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import sys
+import unicodedata
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -44,7 +45,8 @@ def public_problems(text: str, private_lots: list[str]) -> list[str]:
 
 
 def _clean(text: str) -> str:
-    return PHONE.sub("[번호]", str(text or ""))
+    """공개 글의 전화번호 가리기 — 𝟬𝟭𝟬 같은 꾸민 숫자도 보통 숫자로 바꿔서 잡는다."""
+    return PHONE.sub("[번호]", unicodedata.normalize("NFKC", str(text or "")))
 
 
 def card_to_public(card: dict[str, Any], rank: int) -> dict[str, Any]:
@@ -78,6 +80,7 @@ def card_to_public(card: dict[str, Any], rank: int) -> dict[str, Any]:
                       "landPer": (o.get("가격분석") or {}).get("land"), "_lot": (o["detail"] or {}).get("지번") or ""}
                      for o in card.get("같은구역", [])[:5]],
         "value": card.get("가격분석") or {},
+        "cautions": card.get("경고", []),
         "verdict": "", "line": "", "memo": "",
         "_lot": detail.get("지번") or "",  # 검사용 — 사이트로 낼 때 지운다
     }

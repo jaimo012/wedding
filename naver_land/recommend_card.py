@@ -59,6 +59,7 @@ def render_card(rank: int, card: dict[str, Any]) -> str:
     lines = [
         f"## {rank}. [{card.get('군', '?')}군] {row.get('지역', '').split(' ')[-1]} {row.get('동', '')} — {_eok(card['가격'])} · 점수 {card['점수']}",
         f"> 한 줄 결론: {FILL_ME}",
+        *[f"> ⚠ {text}" for text in card.get("경고", [])],
         "",
         f"[매물 보기]({row.get('링크', '')}) · [로드뷰]({ROADVIEW_URL.format(lat=row.get('위도'), lng=row.get('경도'))})",
         "",

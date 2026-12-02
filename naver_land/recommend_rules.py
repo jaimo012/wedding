@@ -22,6 +22,13 @@ NOT_HOUSING_USE = re.compile(r"업무시설|근린생활|숙박|판매")
 NOT_HOUSING_TEXT = re.compile(
     r"(건축물대장상|대장상|공부상|용\s*도\s*:?)\s*(은|는|으로)?\s*(제?\s*\d\s*종\s*)?(근린생활|근생|오피스텔|업무시설)"
     r"|주거용\s*오피스텔|오피스텔\s*(입니다|로\s*(되어|등재|등제)|등기|\s*취득세)|근생\s*(물건|빌라)|\d\s*종\s*근린생활시설")
+# 알파 기준(2026-12-02): 역세권 장기전세 계열은 임대(장기전세) 비율이 높아 사업성이 낮은 곳이 많다 → 감점
+STATION_RENTAL = re.compile(r"역세권|장기전세")
+STATION_RENTAL_PENALTY = -2
+# 알파 기준(2026-12-02): '사전검토' 단계는 구역 경계·사업 방식이 안 정해졌다 → 감점 없이 눈에 띄게 경고
+PRE_REVIEW = "사전검토"
+PRE_REVIEW_CAUTION = ("사전검토 단계 — 구역 경계·사업 방식(조합 재개발인지)이 아직 안 정해졌어. "
+                      "사전검토는 주민 동의 40%로 시작하는 첫 단계라 경계가 바뀌거나 사업이 멈출 수 있어. 신중히 봐.")
 REDEV_TYPES = re.compile(r"재개발|신속통합|재정비|주택정비형|정비구역|정비예정")
 
 
@@ -89,6 +96,11 @@ def region_tier(region: str, rules: dict[str, Any], station_dists: dict[str, flo
     return 2 if any(gu in region.split() for gu in tiers.get("2군_서울구", [])) else 1
 
 
+def cautions(zone_name: str, zone_type: str, stage: str) -> list[str]:
+    """카드 맨 위에 크게 띄울 경고(점수와 별개). 지금은 '사전검토' 단계 하나."""
+    return [PRE_REVIEW_CAUTION] if PRE_REVIEW in f"{zone_name} {zone_type} {stage}" else []
+
+
 def _number(value: Any) -> float | None:
     try:
         return float(str(value).replace(",", ""))
@@ -147,6 +159,9 @@ def score_items(row: dict[str, Any], detail: dict[str, Any], extra: dict[str, An
         add((-1, f"입주 시점 확인 필요: {extra['입주']['입주근거']}"))
     if row.get("입주권확인"):
         add((-3, row["입주권확인"]))
+    zone = extra.get("구역") or {}
+    if STATION_RENTAL.search(f"{zone.get('이름', '')} {zone.get('유형', '')}"):
+        add((STATION_RENTAL_PENALTY, "역세권 장기전세 계열 — 임대 비율이 높아 사업성이 낮은 곳이 많아(알파 기준). 사업 방식도 확인 필요"))
     value = extra.get("가격분석") or {}
     if value.get("compare") == "싼 편":
         add((1, f"대지 평당가가 같은 구역 매물보다 쌈({value['land']:,}만 vs 중앙값 {value['zoneMedian']:,}만)"))

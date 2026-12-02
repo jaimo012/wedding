@@ -5,7 +5,7 @@ from datetime import date
 
 from naver_land.move_in import move_in
 from naver_land.recommend_card import FILL_ME, render_report
-from naver_land.recommend_rules import cash_needed, housing_problem, region_tier, sale_rule, score_items
+from naver_land.recommend_rules import cash_needed, cautions, housing_problem, region_tier, sale_rule, score_items
 
 TODAY = date(2026, 12, 2)
 DEADLINE = date(2027, 12, 31)
@@ -118,6 +118,25 @@ class ByTierTest(unittest.TestCase):
         cards = [{"군": 1, "n": i} for i in range(5)] + [{"군": 2, "n": 9}, {"군": 3, "n": 10}, {"군": 3, "n": 11}]
         picked = by_tier(cards, {1: 3, 2: 2, 3: 1})
         self.assertEqual([c["n"] for c in picked], [0, 1, 2, 9, 10])
+
+
+class FeedbackRuleTest(unittest.TestCase):
+    """알파 기준(2026-12-02): 역세권 장기전세 계열 감점, 사전검토 단계는 경고."""
+
+    def base(self, name, kind, stage):
+        row = {"단계구분": "초기", "역거리m": "300", "역보다높이m": "1", "전용㎡": "60"}
+        extra = {"매수제한": "가능", "연식": 2002, "최근연식기준": 2000, "로드뷰등급": "", "로드뷰평": "", "피드백": "",
+                 "입주": {"입주판정": "일정 안", "입주근거": ""}, "돈": {"남는현금": 0}, "구역": {"이름": name, "유형": kind, "단계": stage}}
+        return score_items(row, {}, extra)
+
+    def test_station_rental_penalty(self):
+        items = self.base("역촌역세권(녹번동) 도시정비형 재개발", "정비예정구역(계획 수립 중)", "입안")
+        self.assertTrue(any(p == -2 and "역세권 장기전세" in t for p, t in items))
+        self.assertFalse(any("역세권 장기전세" in t for _, t in self.base("묵동 243-7", "모아타운", "대상지선정")))
+
+    def test_pre_review_caution(self):
+        self.assertEqual(len(cautions("중동 112", "장기전세주택", "사전검토")), 1)
+        self.assertEqual(cautions("묵동 243-7", "모아타운", "대상지선정"), [])
 
 
 class CashTest(unittest.TestCase):
