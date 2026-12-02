@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#1b2440">
 <title>재개발 빌라 후보 보드</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
-<link rel="stylesheet" href="style.css?v=adfec694">
+<link rel="stylesheet" href="style.css?v=64030ea2">
 </head>
 <body>
 <header class="hero">
@@ -33,7 +33,7 @@
       <span class="sr-only">검색</span>
       <input id="q" type="search" placeholder="동·주소·건물명·구역명·사건번호 검색" autocomplete="off">
     </label>
-    <button class="btn ghost" id="filterToggle" aria-expanded="false" aria-controls="filters">필터 <span class="filter-badge" id="filterBadge" hidden>0</span></button>
+    <button class="btn ghost" id="filterToggle" aria-expanded="false" aria-controls="filters">상세 필터 <span class="filter-badge" id="filterBadge" hidden>0</span></button>
     <select id="sort" aria-label="정렬">
       <option value="smart">추천 순(신규·구역 안 먼저)</option>
       <option value="priceAsc">가격 낮은 순</option>
@@ -48,19 +48,30 @@
       <button class="btn ghost small" data-view="map" aria-pressed="false">지도</button>
     </div>
   </div>
+  <!-- 필터 3단(2026-12-02 알파): ① 위 한 줄(군·가격·전용) ② 상태 한 줄 ③ 접히는 상세 + 걸린 조건 줄 -->
   <div class="toolbar-row quick">
-    <label class="quick-field"><span>지역</span><select id="qRegion" aria-label="지역 선택"></select></label>
+    <div class="tier-btns" id="tierBtns" role="group" aria-label="지역 군"></div>
     <label class="quick-field"><span>가격</span><select id="qPrice" aria-label="가격 구간"></select></label>
+    <span class="custom-range" id="priceCustom" hidden>
+      <input id="priceMin" type="number" step="0.1" min="0" inputmode="decimal" placeholder="최소" aria-label="가격 최소(억)">~
+      <input id="priceMax" type="number" step="0.1" min="0" inputmode="decimal" placeholder="최대" aria-label="가격 최대(억)">억
+    </span>
     <label class="quick-field"><span>전용</span><select id="qArea" aria-label="전용면적 구간"></select></label>
+    <span class="custom-range" id="areaCustom" hidden>
+      <input id="areaMin" type="number" step="1" min="0" inputmode="numeric" placeholder="최소" aria-label="전용 최소(㎡)">~
+      <input id="areaMax" type="number" step="1" min="0" inputmode="numeric" placeholder="최대" aria-label="전용 최대(㎡)">㎡
+    </span>
   </div>
+  <div class="toolbar-row state-row" id="stateRow">
+    <span class="row-label">상태</span>
+    <div class="chips" id="stateChips" role="group" aria-label="상태"></div>
+  </div>
+  <div class="toolbar-row active-bar" id="activeBar" hidden></div>
 
   <section class="filters" id="filters" hidden>
     <div class="filter-group">
-      <h3 class="group-head">지역
-        <button class="mini-link" id="regionAll" type="button">✓ 전체 선택</button>
-        <button class="mini-link subtle" id="regionNone" type="button">모두 해제</button>
-      </h3>
-      <div class="chips" id="regionChips"></div>
+      <h3>구 고르기 <span class="group-note">군 버튼보다 좁게 볼 때</span></h3>
+      <div id="regionGroups"></div>
     </div>
     <div class="filter-group zone-picker">
       <h3>정비구역</h3>
@@ -68,36 +79,18 @@
       <div class="chips" id="zoneNameChips"></div>
       <p class="zone-hint" id="zoneHint"></p>
     </div>
-    <div class="filter-group">
-      <h3>구역 판정</h3>
-      <div class="chips" id="zoneChips"></div>
-    </div>
-    <div class="filter-group">
-      <h3>1차 판정</h3>
-      <div class="chips" id="verdictChips"></div>
-    </div>
-    <div class="filter-group">
-      <h3>상세 분석</h3>
-      <div class="chips" id="detailChips"></div>
-    </div>
-    <div class="filter-group">
-      <h3>내 판단</h3>
-      <div class="chips" id="reviewChips"></div>
-    </div>
-    <div class="filter-group grid">
-      <label>가격 최소(억)<input id="priceMin" type="number" step="0.1" min="0" inputmode="decimal"></label>
-      <label>가격 최대(억)<input id="priceMax" type="number" step="0.1" min="0" inputmode="decimal"></label>
-      <label>전용 최소(㎡)<input id="areaMin" type="number" step="1" min="0" inputmode="numeric"></label>
-      <label>전용 최대(㎡)<input id="areaMax" type="number" step="1" min="0" inputmode="numeric"></label>
-      <label>매각기일 최대(D-일)<input id="ddayMax" type="number" step="1" min="0" inputmode="numeric"></label>
-    </div>
     <div class="filter-group toggles">
-      <label class="switch"><input type="checkbox" id="onlyNew"><span>신규·변동만</span></label>
       <label class="switch"><input type="checkbox" id="hideFirst"><span>1층 빼기</span></label>
+      <label class="switch"><input type="checkbox" id="hideNoLift"><span>엘베 없는 4층 이상 빼기</span></label>
       <label class="switch"><input type="checkbox" id="onlyEarly"><span>초기 단계 구역만</span></label>
-      <label class="switch"><input type="checkbox" id="showOutside"><span>구역 밖도 보기</span></label>
-      <label class="switch"><input type="checkbox" id="showPending"><span>분석 전 후보도 보기</span></label>
-      <label class="switch"><input type="checkbox" id="showHidden"><span>내가 제외한 것도 보기</span></label>
+      <label class="switch"><input type="checkbox" id="onlyNew"><span>신규·변동만</span></label>
+    </div>
+    <div class="filter-group" id="ddayGroup">
+      <label class="inline-field">매각기일 D-<input id="ddayMax" type="number" step="1" min="0" inputmode="numeric" aria-label="매각기일 최대(D-일)">일 안</label>
+    </div>
+    <div class="filter-group">
+      <h3>내 판단 <span class="group-note">'제외'는 상태의 '빠진 것'에 있어</span></h3>
+      <div class="chips" id="reviewChips"></div>
     </div>
     <div class="filter-actions">
       <button class="btn ghost" id="resetFilters">필터 초기화</button>
@@ -116,7 +109,6 @@
       <button class="btn ghost" id="exportFav">메모 포함 내보내기</button>
     </div>
   </div>
-  <div class="active-zones" id="activeZones" hidden></div>
   <p class="result-line" id="resultLine"></p>
   <div id="list" class="cards"></div>
   <section class="map-wrap" id="mapWrap" hidden>
@@ -138,6 +130,6 @@
   출처: 네이버부동산, 오늘의경매, 재개발닷컴, 서울시 도시계획사업 공간정보(OA-22712, 공공누리 4유형), 지도 © OpenStreetMap 기여자. 1차 자동 판정이며 최종 구역 판정은 재개발닷컴 지번 검색·구청 고시로 확인한다. 개인 열람용 요약이며 투자 권유가 아니다.
 </footer>
 <script src="vault.js?v=6c31edf5" defer></script>
-<script src="app.js?v=9fa1b2b4" defer></script>
+<script src="app.js?v=2711358b" defer></script>
 </body>
 </html>

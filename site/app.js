@@ -44,13 +44,39 @@
   for (const [id, entry] of Object.entries(review)) if (entry.state === PICK && !fav[id]) fav[id] = { at: entry.at || todayText(), title: entry.title || "" };
   save(STORE.fav, fav);
   save(STORE.review, review);
-  const defaults = { tab: "villa", q: "", regions: [], zoneNames: [], zones: [], verdicts: [], reviews: [], priceMin: "", priceMax: "",
-    areaMin: "", areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false,
-    showHidden: false, showPending: false, showOutside: false, details: [], sort: "smart", view: "card" };
-  const ui = Object.assign({}, defaults, load(STORE.ui, {}));
-  ui.reviews = (ui.reviews || []).map((d) => LEGACY_STATE[d] || d);
-  for (const key of ["regions", "zoneNames", "zones", "verdicts", "reviews", "details"]) ui[key] = Array.isArray(ui[key]) ? [...ui[key]] : [];
-  const DETAIL_ORDER = ["통과", "확인", "탈락", "분석 전"];
+  /* 필터 3단(2026-12-02 알파): 위 한 줄(군·가격·전용) · 상태 한 줄 · 접히는 상세.
+     예전 구역 판정·1차 판정·상세 분석 칩과 '○○도 보기' 스위치 3개는 '상태' 하나로 합쳤다. */
+  const STATES = ["볼 만한 것", "구역 확인 대기", "같은 동만", "분석 전", "빠진 것"];
+  const DEFAULT_STATES = ["볼 만한 것", "구역 확인 대기"]; // 알파 A안: 1군은 확정 '안'이 적어서 확인 대기도 기본으로 보인다
+  const STATE_HELP = {
+    "볼 만한 것": "구역 안·경계 + 상세 분석 통과·확인",
+    "구역 확인 대기": "재개발닷컴 확인이 필요하거나 제한 고시만 있는 것 — 구역 안인지 아직 몰라",
+    "같은 동만": "같은 동에 초기 구역이 있을 뿐, 매물이 구역 안이라는 뜻은 아니야",
+    "분석 전": "상세 분석(엘베·연식·입주·세입자)이 아직 안 된 것",
+    "빠진 것": "구역 밖 · 상세 분석 탈락 · 1차 탈락 · 내가 제외한 것",
+  };
+  const TIER_NAMES = { 1: "서울 강동·광진·동대문·동작·서초·성동·송파·용산·강남", 2: "그 밖 서울 + 평촌역·연신내역 인근",
+    3: "서울 은평·노원·성북·관악·중랑", 4: "경기" };
+  const CUSTOM = "__custom"; // 가격·전용 구간 '직접 입력'
+  const FILTER_VER = 2;
+  const SWITCH_LABELS = { hideFirst: "1층 빼기", hideNoLift: "엘베 없는 4층 이상 빼기", onlyEarly: "초기 단계 구역만", onlyNew: "신규·변동만" };
+  const NO_LIFT_FLOOR = 4;
+  const defaults = { tab: "villa", q: "", tiers: [], regions: [], zoneNames: [], states: [...DEFAULT_STATES], reviews: [], priceMin: "", priceMax: "",
+    areaMin: "", areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, hideNoLift: false, onlyEarly: false,
+    sort: "smart", view: "card", filterVer: FILTER_VER };
+  const savedUi = load(STORE.ui, {});
+  if (savedUi.filterVer !== FILTER_VER) {
+    // 예전 필터 저장값 옮기기: 없어진 칸은 버리고, 최소·최대를 넣어 뒀으면 '직접 입력' 구간으로 둔다
+    for (const key of ["zones", "verdicts", "details", "showHidden", "showPending", "showOutside", "states"]) delete savedUi[key];
+    if (!savedUi.priceBand && (savedUi.priceMin || savedUi.priceMax)) savedUi.priceBand = CUSTOM;
+    if (!savedUi.areaBand && (savedUi.areaMin || savedUi.areaMax)) savedUi.areaBand = CUSTOM;
+    savedUi.filterVer = FILTER_VER;
+  }
+  const ui = Object.assign({}, defaults, savedUi);
+  for (const key of ["tiers", "regions", "zoneNames", "states", "reviews"]) ui[key] = Array.isArray(ui[key]) ? [...ui[key]] : [...defaults[key]];
+  ui.reviews = ui.reviews.map((d) => LEGACY_STATE[d] || d).filter((d) => d !== DROP); // 제외는 상태 '빠진 것'으로 본다
+  ui.states = ui.states.filter((s) => STATES.includes(s));
+  ui.tiers = ui.tiers.map(Number).filter((t) => t >= 1 && t <= 4);
   let data = { villa: [], auction: [], gone: [], today: "", updated: "" };
 
   /* ---------- 도우미 ---------- */
@@ -93,6 +119,25 @@
   // 상세 분석: 매매 = 네이버 상세(엘베·연식·입주·세입자·대출 막힘), 경매 = 문서 분석(준비 중 — item.analysis).
   const analysisOf = (item) => (item.kind === "villa" ? item.detail : item.analysis) || null;
   const detailStatusOf = (item) => analysisOf(item)?.status || "분석 전";
+  /** 빠진 이유(없으면 ""). 내가 제외 > 구역 밖 > 상세 분석 탈락 > 1차 탈락 순으로 하나만. */
+  function outReason(item) {
+    if (decisionOf(item) === DROP) return "내가 제외";
+    if (item.zone === "밖") return "구역 밖";
+    if (detailStatusOf(item) === "탈락") {
+      const first = (analysisOf(item)?.drops || [])[0];
+      return first ? `상세 분석 탈락 — ${first}` : "상세 분석 탈락";
+    }
+    if (item.verdict === "탈락") return item.reason ? `1차 탈락 — ${item.reason}` : "1차 탈락";
+    return "";
+  }
+  /** 상태 한 줄의 칸 하나. 빠진 것 > 분석 전 > 구역 판정 순으로 정한다(한 매물은 한 칸에만). */
+  function stateOf(item) {
+    if (outReason(item)) return "빠진 것";
+    if (detailStatusOf(item) === "분석 전") return "분석 전";
+    if (item.zone === "안" || item.zone === "경계") return "볼 만한 것";
+    if (item.zone === "초기구역 같은 동") return "같은 동만";
+    return "구역 확인 대기"; // 재개발닷컴 확인·구역 미정
+  }
 
   /* ---------- 가격 이력 ---------- */
   function priceDelta(item) {
@@ -251,42 +296,39 @@
     if (!band) return true; // 모르는 구간 이름(예전 저장값)은 거르지 않는다
     return value !== null && value !== undefined && value >= band[1] && value < band[2];
   }
-  function matches(item) {
+  const stateFilterOn = () => ui.tab !== "fav" && ui.states.length > 0; // 관심 탭은 상태와 상관없이 다 보인다
+  /** skip: 개수를 셀 때 그 조건만 빼고 본다("state"·"tier"·"region"). */
+  function matches(item, skip = "") {
     const decision = decisionOf(item);
-    if (decision === DROP && !ui.showHidden && ui.tab !== "fav" && !ui.reviews.includes(DROP)) return false;
     if (ui.reviews.length && !ui.reviews.includes(decision)) return false;
-    // 기본은 '상세 분석이 끝난 것'만. 분석 전·상세 탈락은 스위치나 칩으로 고를 때만 보인다(관심 탭은 다 보인다).
-    const status = detailStatusOf(item);
-    if (ui.tab !== "fav" && !item.gone) {
-      if (status === "분석 전" && !ui.showPending && !ui.details.includes("분석 전")) return false;
-      if (status === "탈락" && !ui.details.includes("탈락")) return false;
-    }
-    if (ui.details.length && !ui.details.includes(status)) return false;
+    if (skip !== "state" && stateFilterOn() && !ui.states.includes(stateOf(item))) return false;
+    if (skip !== "tier" && ui.tiers.length && !ui.tiers.includes(item.tier)) return false;
     const q = ui.q.trim().toLowerCase();
     if (q) {
       const hay = [item.region, item.dong, item.title, item.zoneName, item.early, item.caseNo, item.court, item.feature,
         (item.tags || []).join(" "), (item.specialTags || []).join(" "), notes[item.id], (review[item.id]?.reasons || []).join(" ")].join(" ").toLowerCase();
       if (!q.split(/\s+/).every((word) => hay.includes(word))) return false;
     }
-    if (ui.regions.length && !ui.regions.includes(item.region)) return false;
+    if (skip !== "region" && ui.regions.length && !ui.regions.includes(item.region)) return false;
     if (ui.zoneNames.length && !inPickedZone(item)) return false;
-    // 깔때기: 재개발닷컴 확인상 구역 '밖'은 기본으로 숨긴다(스위치·'밖' 칩·관심 탭에서는 보임)
-    if (item.zone === "밖" && !ui.showOutside && !ui.zones.includes("밖") && ui.tab !== "fav") return false;
-    if (ui.zones.length && !ui.zones.includes(item.zone)) return false;
-    if (ui.verdicts.length && !ui.verdicts.includes(item.verdict)) return false;
-    const price = item.priceManwon;
-    if (ui.priceMin !== "" && (price === null || price === undefined || price < Number(ui.priceMin) * 10000)) return false;
-    if (ui.priceMax !== "" && (price === null || price === undefined || price > Number(ui.priceMax) * 10000)) return false;
-    if (ui.areaMin !== "" && (item.areaSqm === null || item.areaSqm === undefined || item.areaSqm < Number(ui.areaMin))) return false;
-    if (ui.areaMax !== "" && (item.areaSqm === null || item.areaSqm === undefined || item.areaSqm > Number(ui.areaMax))) return false;
-    if (ui.priceBand && !inBand(PRICE_BANDS, ui.priceBand, price)) return false;
-    if (ui.areaBand && !inBand(AREA_BANDS, ui.areaBand, item.areaSqm)) return false;
+    const price = item.priceManwon, area = item.areaSqm;
+    const missing = (value) => value === null || value === undefined;
+    if (ui.priceBand === CUSTOM) {
+      if (ui.priceMin !== "" && (missing(price) || price < Number(ui.priceMin) * 10000)) return false;
+      if (ui.priceMax !== "" && (missing(price) || price > Number(ui.priceMax) * 10000)) return false;
+    } else if (ui.priceBand && !inBand(PRICE_BANDS, ui.priceBand, price)) return false;
+    if (ui.areaBand === CUSTOM) {
+      if (ui.areaMin !== "" && (missing(area) || area < Number(ui.areaMin))) return false;
+      if (ui.areaMax !== "" && (missing(area) || area > Number(ui.areaMax))) return false;
+    } else if (ui.areaBand && !inBand(AREA_BANDS, ui.areaBand, area)) return false;
     if (ui.ddayMax !== "" && item.kind === "auction") {
       const left = dday(item.saleDate);
       if (left === null || left > Number(ui.ddayMax)) return false;
     }
     if (ui.onlyNew && !item.isNew && !item.change) return false;
     if (ui.hideFirst && (item.floorMark === "1층" || item.floorNo === 1)) return false;
+    // 엘리베이터 수를 모르면(상세 분석 전) 빼지 않는다
+    if (ui.hideNoLift && (item.floorNo ?? 0) >= NO_LIFT_FLOOR && analysisOf(item)?.elevators === 0) return false;
     if (ui.onlyEarly && (item.kind === "villa" ? item.stageClass !== "초기" : !item.early)) return false;
     return true;
   }
@@ -326,50 +368,123 @@
     return counts;
   }
   function toggleIn(list, value) { const i = list.indexOf(value); if (i >= 0) list.splice(i, 1); else list.push(value); }
-  function renderChips() {
+  const sameList = (a, b) => a.length === b.length && a.every((v) => b.includes(v));
+  const PANEL_SWITCHES = ["hideFirst", "hideNoLift", "onlyEarly", "onlyNew"];
+  function renderFilters() {
     const items = baseItems();
-    const regions = [...countBy(items, "region")].sort((a, b) => a[0].localeCompare(b[0], "ko"));
-    buildChips($("#regionChips"), regions, ui.regions, (v) => { toggleIn(ui.regions, v); refresh(); });
-    const zones = [...countBy(items, "zone")].sort((a, b) => ZONE_ORDER.indexOf(a[0]) - ZONE_ORDER.indexOf(b[0]));
-    buildChips($("#zoneChips"), zones, ui.zones, (v) => { toggleIn(ui.zones, v); refresh(); });
-    const verdicts = [...countBy(items, "verdict")].sort((a, b) => VERDICT_ORDER.indexOf(a[0]) - VERDICT_ORDER.indexOf(b[0]));
-    buildChips($("#verdictChips"), verdicts, ui.verdicts, (v) => { toggleIn(ui.verdicts, v); refresh(); });
+    renderTierButtons(items);
+    renderStateChips(items);
+    renderRegionGroups(items);
     const decisions = countBy(items, decisionOf);
-    buildChips($("#reviewChips"), DECISIONS.map((d) => [d, decisions.get(d) || 0]), ui.reviews, (v) => { toggleIn(ui.reviews, v); refresh(); });
-    const statuses = countBy(items, detailStatusOf);
-    buildChips($("#detailChips"), DETAIL_ORDER.map((d) => [d, statuses.get(d) || 0]), ui.details, (v) => { toggleIn(ui.details, v); refresh(); });
+    buildChips($("#reviewChips"), ["미정", PICK, HOLD].map((d) => [d, decisions.get(d) || 0]), ui.reviews, (v) => { toggleIn(ui.reviews, v); refresh(); });
     renderZonePicker();
     renderQuick(items);
-    const active = ui.regions.length + ui.zoneNames.length + ui.zones.length + ui.verdicts.length + ui.reviews.length + ui.details.length +
-      ["priceMin", "priceMax", "areaMin", "areaMax", "ddayMax", "priceBand", "areaBand"].filter((k) => ui[k] !== "").length +
-      ["onlyNew", "hideFirst", "onlyEarly", "showHidden", "showPending", "showOutside"].filter((k) => ui[k]).length;
+    renderActiveBar();
+    $("#stateRow").hidden = ui.tab === "fav";
+    $("#ddayGroup").hidden = ui.tab === "villa";
+    // '상세 필터' 버튼 숫자 = 접힌 칸에서 건 조건 수(위 두 줄은 화면에 늘 보여서 빼고 센다)
+    const active = ui.regions.length + ui.zoneNames.length + ui.reviews.length + (ui.ddayMax !== "" ? 1 : 0) +
+      PANEL_SWITCHES.filter((k) => ui[k]).length;
     $("#filterBadge").hidden = active === 0;
     $("#filterBadge").textContent = active;
   }
 
-  /* ---------- 빠른 선택(지역·가격·전용) ---------- */
+  /* ---------- 위 한 줄: 군 버튼 ---------- */
+  function renderTierButtons(items) {
+    const box = $("#tierBtns");
+    const counts = countBy(items.filter((i) => matches(i, "tier")), "tier");
+    const tiers = [1, 2, 3, 4].filter((t) => items.some((i) => i.tier === t) || ui.tiers.includes(t));
+    box.hidden = tiers.length === 0; // 군 정보가 없는 데이터(기준 파일 없이 만든 사이트)면 숨긴다
+    box.replaceChildren(...tiers.map((tier) => el("button", {
+      class: "tier-btn", type: "button", "aria-pressed": String(ui.tiers.includes(tier)), title: TIER_NAMES[tier],
+      onclick: () => { toggleIn(ui.tiers, tier); refresh(); },
+    }, `${tier}군`, el("span", { class: "n", text: counts.get(tier) || 0 }))));
+  }
+
+  /* ---------- 상태 한 줄 ---------- */
+  function stateCounts(items) { return countBy(items.filter((i) => matches(i, "state")), stateOf); }
+  function renderStateChips(items) {
+    const counts = stateCounts(items);
+    const total = [...counts.values()].reduce((a, b) => a + b, 0);
+    const chip = (label, count, pressed, onclick, title, extra = "") => el("button", {
+      class: `chip state-chip${extra}`, type: "button", "aria-pressed": String(pressed), title, onclick,
+    }, label, el("span", { class: "n", text: count }));
+    $("#stateChips").replaceChildren(...[
+      chip("전체", total, ui.states.length === 0, () => { ui.states = []; refresh(); }, "상태와 상관없이 다 보기"),
+      ...STATES.map((state) => chip(state, counts.get(state) || 0, ui.states.includes(state), () => {
+        toggleIn(ui.states, state); refresh();
+      }, STATE_HELP[state], state === "빠진 것" ? " out" : "")),
+      sameList(ui.states, DEFAULT_STATES) ? null
+        : el("button", { class: "mini-link subtle", type: "button", onclick: () => { ui.states = [...DEFAULT_STATES]; refresh(); } }, "기본으로"),
+    ].filter(Boolean));
+  }
+
+  /* ---------- 상세: 구 고르기(군별로 묶음) ---------- */
+  function renderRegionGroups(items) {
+    const counts = countBy(items.filter((i) => matches(i, "region")), "region");
+    const byTier = new Map();
+    for (const item of items) {
+      if (!item.region) continue;
+      if (ui.tiers.length && !ui.tiers.includes(item.tier) && !ui.regions.includes(item.region)) continue;
+      const key = item.tier || 0;
+      if (!byTier.has(key)) byTier.set(key, new Set());
+      byTier.get(key).add(item.region);
+    }
+    const groups = [...byTier].sort((a, b) => (a[0] || 9) - (b[0] || 9)).map(([tier, regions]) => el("div", { class: "region-group" },
+      el("span", { class: "tier-label", text: tier ? `${tier}군` : "군 없음", title: TIER_NAMES[tier] || "" }),
+      el("div", { class: "chips" }, [...regions].sort((a, b) => a.localeCompare(b, "ko")).map((region) => el("button", {
+        class: "chip", type: "button", "aria-pressed": String(ui.regions.includes(region)), title: region,
+        onclick: () => { toggleIn(ui.regions, region); refresh(); },
+      }, shortRegion(region), el("span", { class: "n", text: counts.get(region) || 0 }))))));
+    $("#regionGroups").replaceChildren(...groups);
+  }
+
+  /* ---------- 걸린 조건 줄 ---------- */
+  function renderActiveBar() {
+    const tags = [];
+    const tag = (label, onRemove) => tags.push(el("button", {
+      class: "chip active-tag", type: "button", "aria-pressed": "true", title: "이 조건 빼기", onclick: () => { onRemove(); refresh(); },
+    }, label, el("span", { class: "x", text: "✕" })));
+    if (ui.q.trim()) tag(`검색 '${ui.q.trim()}'`, () => { ui.q = ""; $("#q").value = ""; });
+    for (const tier of ui.tiers) tag(`${tier}군`, () => toggleIn(ui.tiers, tier));
+    for (const region of ui.regions) tag(shortRegion(region), () => toggleIn(ui.regions, region));
+    for (const name of ui.zoneNames) tag(name, () => toggleIn(ui.zoneNames, name));
+    if (ui.tab !== "fav" && !sameList(ui.states, DEFAULT_STATES)) {
+      tag(`상태: ${ui.states.length ? ui.states.join("·") : "전체"}`, () => { ui.states = [...DEFAULT_STATES]; });
+    }
+    const rangeText = (min, max, unit) => `${min || ""}~${max || ""}${unit}`;
+    if (ui.priceBand) tag(ui.priceBand === CUSTOM ? `가격 ${rangeText(ui.priceMin, ui.priceMax, "억")}` : `가격 ${ui.priceBand}`, () => { ui.priceBand = ""; });
+    if (ui.areaBand) tag(ui.areaBand === CUSTOM ? `전용 ${rangeText(ui.areaMin, ui.areaMax, "㎡")}` : `전용 ${ui.areaBand}`, () => { ui.areaBand = ""; });
+    for (const decision of ui.reviews) tag(`내 판단: ${decision}`, () => toggleIn(ui.reviews, decision));
+    for (const key of PANEL_SWITCHES) if (ui[key]) tag(SWITCH_LABELS[key], () => { ui[key] = false; $(`#${key}`).checked = false; });
+    if (ui.ddayMax !== "" && ui.tab !== "villa") tag(`기일 D-${ui.ddayMax} 안`, () => { ui.ddayMax = ""; $("#ddayMax").value = ""; });
+    const bar = $("#activeBar");
+    bar.hidden = tags.length === 0;
+    if (tags.length > 1) tags.push(el("button", { class: "mini-link subtle", type: "button", onclick: () => $("#resetFilters").click() }, "모두 지우기"));
+    bar.replaceChildren(...tags);
+  }
+
+  /* ---------- 위 한 줄: 가격·전용 구간 ---------- */
   function fillSelect(select, options, current) {
     select.replaceChildren(...options.map(([value, label]) => el("option", { value, text: label })));
     select.value = current;
   }
   function renderQuick(items) {
-    const regionCounts = countBy(items, "region");
-    for (const region of ui.regions) if (!regionCounts.has(region)) regionCounts.set(region, 0);
-    const regions = [...regionCounts].sort((a, b) => a[0].localeCompare(b[0], "ko"));
-    const regionOptions = [["", `지역 전체 (${items.length})`], ...regions.map(([r, n]) => [r, `${shortRegion(r)} (${n})`])];
-    if (ui.regions.length > 1) regionOptions.splice(1, 0, ["__multi", `${ui.regions.length}개 지역 고름`]);
-    fillSelect($("#qRegion"), regionOptions, ui.regions.length > 1 ? "__multi" : (ui.regions[0] || ""));
     const bandOptions = (bands, allLabel, value) => [["", allLabel],
-      ...bands.map(([label, low, high]) => [label, `${label} (${items.filter((i) => { const v = value(i); return v !== null && v !== undefined && v >= low && v < high; }).length})`])];
+      ...bands.map(([label, low, high]) => [label, `${label} (${items.filter((i) => { const v = value(i); return v !== null && v !== undefined && v >= low && v < high; }).length})`]),
+      [CUSTOM, "직접 입력…"]];
     fillSelect($("#qPrice"), bandOptions(PRICE_BANDS, "가격 전체", (i) => i.priceManwon), ui.priceBand);
     fillSelect($("#qArea"), bandOptions(AREA_BANDS, "전용 전체", (i) => i.areaSqm), ui.areaBand);
+    $("#priceCustom").hidden = ui.priceBand !== CUSTOM;
+    $("#areaCustom").hidden = ui.areaBand !== CUSTOM;
   }
 
   /* ---------- 정비구역 고르기 ---------- */
   let zoneQuery = "";
   function renderZonePicker() {
-    // 지역을 골라 뒀으면 그 지역 매물의 구역만 보여 준다.
-    const items = baseItems().filter((item) => !ui.regions.length || ui.regions.includes(item.region));
+    // 군·구를 골라 뒀으면 그 안 매물의 구역만 보여 준다.
+    const items = baseItems().filter((item) => (!ui.regions.length || ui.regions.includes(item.region)) &&
+      (!ui.tiers.length || ui.tiers.includes(item.tier)));
     const counts = new Map(), official = new Set();
     for (const item of items) {
       for (const name of zonesOf(item)) counts.set(name, (counts.get(name) || 0) + 1);
@@ -379,7 +494,7 @@
     const pool = [...counts]
       .filter(([name]) => !ui.zoneNames.includes(name) && words.every((word) => name.toLowerCase().includes(word)))
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko"));
-    const shown = pool.slice(0, words.length ? 80 : 30);
+    const shown = words.length ? pool.slice(0, 80) : []; // 칩은 검색했을 때만(2026-12-02 알파 — 30개가 늘 펼쳐져 난잡했다)
     const chip = (name, count, on) => el("button", {
       class: `chip${official.has(name) ? "" : " early"}`, type: "button", "aria-pressed": String(on),
       title: official.has(name) ? "구역 지도상 이 구역 안·경계 매물" : "같은 동에 있는 초기 구역 — 매물이 구역 안이라는 뜻은 아님",
@@ -391,24 +506,10 @@
     let hint;
     if (!counts.size) hint = "이 목록엔 구역 정보가 붙은 매물이 없어.";
     else if (!pool.length && words.length) hint = `'${zoneQuery.trim()}' 이 들어간 구역이 없어.`;
-    else hint = `구역 ${counts.size}개${ui.regions.length ? "(고른 지역 안)" : ""} 중 매물 많은 순 ${shown.length}개` +
-      `${pool.length > shown.length ? " — 나머지는 이름으로 검색" : ""}. 점선 칩은 '같은 동 초기 구역'이라 매물이 구역 안이라는 뜻은 아니야.`;
+    else if (!words.length) hint = `구역 ${counts.size}개${ui.regions.length || ui.tiers.length ? "(고른 군·구 안)" : ""} — 이름으로 검색해서 골라.`;
+    else hint = `'${zoneQuery.trim()}' 구역 ${pool.length}개${pool.length > shown.length ? ` 중 매물 많은 순 ${shown.length}개` : ""}. ` +
+      "점선 칩은 '같은 동 초기 구역'이라 매물이 구역 안이라는 뜻은 아니야.";
     $("#zoneHint").textContent = hint;
-  }
-  function renderActiveZones() {
-    const bar = $("#activeZones");
-    bar.hidden = ui.zoneNames.length === 0;
-    if (bar.hidden) return;
-    const count = (list) => list.filter(inPickedZone).length;
-    bar.replaceChildren(...[
-      el("span", { class: "label", text: "구역으로 보는 중" }),
-      ...ui.zoneNames.map((name) => el("button", {
-        class: "chip", type: "button", "aria-pressed": "true", title: "이 구역 빼기",
-        onclick: () => { toggleIn(ui.zoneNames, name); refresh(); },
-      }, name, el("span", { class: "x", text: "✕" }))),
-      el("span", { class: "zone-sum", text: `전체 매매 ${count(data.villa)} · 경매 ${count(data.auction)}` }),
-      ui.zoneNames.length > 1 ? el("button", { class: "btn ghost small", type: "button", onclick: () => { ui.zoneNames = []; refresh(); } }, "모두 풀기") : null,
-    ].filter(Boolean));
   }
 
   /* ---------- 판단(검토·보류·제외)·의견 ---------- */
@@ -421,7 +522,7 @@
     if (!entry.state && !(entry.reasons || []).length) delete review[item.id]; else review[item.id] = entry;
     save(STORE.review, review);
     queueSync(item.id);
-    toast(entry.state === DROP ? "제외했어 — 필터 '내가 제외한 것도 보기'로 다시 볼 수 있어" : entry.state === PICK ? "검토 대상 — ★관심에도 넣었어"
+    toast(entry.state === DROP ? "제외했어 — 상태 '빠진 것'을 누르면 다시 보여" : entry.state === PICK ? "검토 대상 — ★관심에도 넣었어"
       : entry.state === HOLD ? "보류 — 목록에 남겨 둘게" : "판단을 지웠어");
   }
   function toggleReason(item, reason) {
@@ -670,6 +771,8 @@
       "data-id": item.id, tabindex: "0", "aria-label": `${item.title || item.caseNo} 상세 보기`,
     });
     card.append(starButton(item), ...(item.kind === "villa" ? villaCard(item) : auctionCard(item)).filter(Boolean));
+    const out = outReason(item);
+    if (out) card.append(el("div", { class: "out-reason", text: `빠진 이유: ${out}` }));
     if (notes[item.id]) card.append(el("div", { class: "note", text: notes[item.id] }));
     const otherNote = othersLine(item);
     if (otherNote) card.append(otherNote);
@@ -681,7 +784,7 @@
 
   /* ---------- 표 ---------- */
   function renderTable(items) {
-    const head = ["★", "구분", "지역·동", "이름·주소", "가격", "전용㎡", "층", "구역·초기구역", "1차", "내 판단", "기일", "링크"];
+    const head = ["★", "구분", "지역·동", "이름·주소", "가격", "전용㎡", "층", "구역·초기구역", "상태", "내 판단", "기일", "링크"];
     const rows = items.map((item) => {
       const price = item.kind === "villa" ? priceText(item) : `${priceText(item)} (${item.ratio ?? "-"}%)`;
       const row = el("tr", { class: "clickable" },
@@ -693,7 +796,7 @@
         el("td", { text: item.areaSqm ?? "" }),
         el("td", { text: item.floor || (item.floorNo ?? "") }),
         el("td", { class: "wrap", text: [item.zone, item.zoneName, item.early].filter(Boolean).join(" · ") }),
-        el("td", { text: item.verdict || "" }),
+        el("td", { text: stateOf(item), title: outReason(item) }),
         el("td", {}, decisionOf(item) === "미정" ? "" : el("span", { class: `dec ${DEC_CLASS[decisionOf(item)] || ""}`, text: decisionOf(item) })),
         el("td", { text: item.saleDate ? `${item.saleDate} (D-${dday(item.saleDate)})` : "" }),
         el("td", { class: "links" }, itemLinks(item)),
@@ -1025,7 +1128,7 @@
   /* ---------- 그리기 ---------- */
   function refresh() {
     persistUi();
-    renderChips();
+    renderFilters();
     for (const button of document.querySelectorAll(".tab[data-tab]")) button.setAttribute("aria-selected", String(button.dataset.tab === ui.tab));
     for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", String(button.dataset.view === ui.view));
     $('[data-count="all"]').textContent = data.villa.length + data.auction.length;
@@ -1033,21 +1136,17 @@
     $('[data-count="auction"]').textContent = data.auction.length;
     $('[data-count="fav"]').textContent = [...allItems(), ...data.gone].filter((i) => fav[i.id]).length;
     $("#favBar").hidden = ui.tab !== "fav";
-    renderActiveZones();
 
     const base = baseItems();
-    const shown = sortItems(base.filter(matches));
-    const dropped = base.filter(isDropped).length;
-    const pendingCount = ui.tab === "fav" || ui.showPending ? 0 : base.filter((i) => detailStatusOf(i) === "분석 전").length;
-    const outsideCount = ui.tab === "fav" || ui.showOutside || ui.zones.includes("밖") ? 0 : base.filter((i) => i.zone === "밖").length;
-    const detailDropped = ui.tab === "fav" || ui.details.includes("탈락") ? 0 : base.filter((i) => detailStatusOf(i) === "탈락").length;
+    const shown = sortItems(base.filter((item) => matches(item)));
+    // 상태 줄에서 안 고른 칸은 몇 건이 숨었는지 한 줄로(다른 조건은 다 건 채로 센다)
+    const hiddenStates = stateFilterOn() ? [...stateCounts(base)].filter(([state, n]) => n && !ui.states.includes(state))
+      .sort((a, b) => STATES.indexOf(a[0]) - STATES.indexOf(b[0])) : [];
     $("#resultLine").textContent = `${shown.length}건 표시 / 전체 ${base.length}건` +
-      `${outsideCount ? ` · 구역 밖 ${outsideCount}건 숨김` : ""}${pendingCount ? ` · 분석 전 ${pendingCount}건 숨김` : ""}` +
-      `${detailDropped ? ` · 분석 탈락 ${detailDropped}건 숨김` : ""}` +
-      `${dropped && !ui.showHidden && !ui.reviews.includes(DROP) && ui.tab !== "fav" ? ` · 내가 제외한 ${dropped}건 숨김` : ""}`;
+      (hiddenStates.length ? ` · 숨김: ${hiddenStates.map(([state, n]) => `${state} ${n}`).join(" · ")}` : "");
     const list = $("#list");
-    const filterKey = JSON.stringify([ui.tab, ui.q, ui.regions, ui.zoneNames, ui.zones, ui.verdicts, ui.reviews, ui.details, ui.priceMin, ui.priceMax,
-      ui.areaMin, ui.areaMax, ui.priceBand, ui.areaBand, ui.ddayMax, ui.onlyNew, ui.hideFirst, ui.onlyEarly, ui.showHidden, ui.showPending]);
+    const { sort: _sort, view: _view, ...filterState } = ui;
+    const filterKey = JSON.stringify(filterState);
     const signature = `${filterKey}|${ui.sort}|${ui.view}`;
     if (signature !== refresh.lastSignature) { refresh.limit = PAGE_SIZE; refresh.lastSignature = signature; }
     const mapMode = ui.view === "map";
@@ -1071,11 +1170,11 @@
       const why = [];
       if (ui.q.trim()) why.push(`검색어 '${ui.q.trim()}'`);
       if ($("#filterBadge").textContent !== "0" && !$("#filterBadge").hidden) why.push(`필터 ${$("#filterBadge").textContent}개`);
-      const pending = base.filter((i) => detailStatusOf(i) === "분석 전").length;
+      const hiddenByState = hiddenStates.reduce((sum, [, n]) => sum + n, 0);
       $("#emptyText").textContent = base.length === 0
         ? (ui.tab === "fav" ? "아직 관심 등록한 게 없어. 카드 오른쪽 위 ☆ 를 눌러." : "아직 데이터가 없어.")
-        : pending === base.length && !ui.showPending
-          ? `상세 분석이 끝난 ${ui.tab === "auction" ? "경매 물건" : "매물"}이 아직 없어 — 분석 전 1차 후보 ${pending}건은 필터의 '분석 전 후보도 보기'를 켜면 보여.`
+        : hiddenByState
+          ? `고른 상태에는 없어 — ${hiddenStates.map(([state, n]) => `'${state}' ${n}건`).join(", ")}은 상태 줄에서 누르면 보여.`
           : `${why.join(", ") || "조건"} 때문에 ${base.length}건이 다 가려졌어.`;
       $("#emptyReset").hidden = base.length === 0;
     }
@@ -1134,17 +1233,13 @@
 
   /* ---------- 입력 연결 ---------- */
   const NUMBER_KEYS = ["priceMin", "priceMax", "areaMin", "areaMax", "ddayMax"];
-  const SWITCH_KEYS = ["onlyNew", "hideFirst", "onlyEarly", "showHidden", "showPending", "showOutside"];
+  const SWITCH_KEYS = PANEL_SWITCHES;
   function bindInputs() {
-    // 탭을 바꿔도 지역·구역 선택은 그대로 둔다(매매·경매를 같은 지역으로 비교하려고).
+    // 탭을 바꿔도 군·구·구역 선택은 그대로 둔다(매매·경매를 같은 지역으로 비교하려고).
     for (const button of document.querySelectorAll(".tab[data-tab]")) button.addEventListener("click", () => { ui.tab = button.dataset.tab; refresh(); });
     for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => { ui.view = button.dataset.view; refresh(); });
-    $("#qRegion").addEventListener("change", (e) => {
-      if (e.target.value === "__multi") return;
-      ui.regions = e.target.value ? [e.target.value] : []; refresh();
-    });
-    $("#qPrice").addEventListener("change", (e) => { ui.priceBand = e.target.value; refresh(); });
-    $("#qArea").addEventListener("change", (e) => { ui.areaBand = e.target.value; refresh(); });
+    $("#qPrice").addEventListener("change", (e) => { ui.priceBand = e.target.value; refresh(); if (ui.priceBand === CUSTOM) $("#priceMin").focus(); });
+    $("#qArea").addEventListener("change", (e) => { ui.areaBand = e.target.value; refresh(); if (ui.areaBand === CUSTOM) $("#areaMin").focus(); });
     let timer;
     $("#q").value = ui.q;
     $("#q").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => { ui.q = e.target.value; refresh(); }, 150); });
@@ -1164,22 +1259,14 @@
       const panel = $("#filters"); panel.hidden = !panel.hidden;
       $("#filterToggle").setAttribute("aria-expanded", String(!panel.hidden));
     });
-    // 지역 전체 선택: 지금 탭에 있는 지역을 모두 고른다(여기서 몇 개만 빼고 보기 쉽게). 모두 해제 = 지역 조건 없음.
-    $("#regionAll").addEventListener("click", () => {
-      ui.regions = [...new Set(baseItems().map((i) => i.region).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));
-      refresh();
-      toast(`지역 ${ui.regions.length}곳 모두 골랐어 — 빼고 싶은 지역을 눌러`);
-    });
-    $("#regionNone").addEventListener("click", () => { ui.regions = []; refresh(); });
     $("#exportFeedback").addEventListener("click", exportFeedback);
     $("#syncSetup").addEventListener("click", setupSync);
     $("#emptyReset").addEventListener("click", () => $("#resetFilters").click());
     $("#more").addEventListener("click", () => { refresh.limit += PAGE_SIZE; refresh(); });
     $("#resetFilters").addEventListener("click", () => {
       zoneQuery = ""; $("#zoneQ").value = "";
-      Object.assign(ui, { q: "", regions: [], zoneNames: [], zones: [], verdicts: [], reviews: [], details: [], priceMin: "", priceMax: "", areaMin: "",
-        areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false, showHidden: false, showPending: false,
-        showOutside: false });
+      const { tab, sort, view } = ui;
+      Object.assign(ui, defaults, { tab, sort, view, tiers: [], regions: [], zoneNames: [], reviews: [], states: [...DEFAULT_STATES] });
       $("#q").value = "";
       for (const key of NUMBER_KEYS) $(`#${key}`).value = "";
       for (const key of SWITCH_KEYS) $(`#${key}`).checked = false;
