@@ -50,6 +50,7 @@ body {
   border-radius: 9px; cursor: pointer; white-space: nowrap;
 }
 .tab[aria-selected="true"] { background: var(--accent); color: #fff; }
+.tab-link { text-decoration: none; color: var(--accent); border: 1px solid var(--accent); }
 .tab-count { font-weight: 600; opacity: .8; margin-left: 2px; }
 .search { flex: 1 1 220px; }
 .toolbar-row.quick { padding-top: 0; }
