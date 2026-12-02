@@ -216,3 +216,11 @@ class ZoneFlagsTest(unittest.TestCase):
                          ("", ["신탁 시행자 지정"]))
         self.assertEqual(zone_flags("혜화동 성곽마을 주거환경관리사업", "성곽마을 주거환경관리사업", "정비구역", self.NOTES)[0], PRESERVATION_REASON)
         self.assertEqual(zone_flags("서울시 강동구 천호동 신통", "천호6", "신속통합기획", self.NOTES), ("", []))
+
+    def test_small_alone_project(self):
+        from naver_land.recommend_rules import SMALL_ALONE_REASON, zone_flags
+        self.assertEqual(zone_flags("서울시 강동구 길동 동성타운 가로주택정비사업", "동성타운 가로주택정비사업", "가로주택정비사업", [])[0],
+                         SMALL_ALONE_REASON)
+        self.assertEqual(zone_flags("서울시 광진구 중곡동 대원빌라 소규모재건축", "중곡동 대원빌라", "소규모재건축", [])[0], SMALL_ALONE_REASON)
+        # 모아타운(관리지역) 안 가로주택은 빼지 않는다
+        self.assertEqual(zone_flags("서울시 중랑구 묵동 모아타운 가로주택정비사업", "묵2동 243-7 일대", "가로주택정비사업 / 모아타운", [])[0], "")

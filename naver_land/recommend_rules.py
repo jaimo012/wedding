@@ -122,6 +122,10 @@ def region_tier(region: str, rules: dict[str, Any], station_dists: dict[str, flo
 ZONE_NOTES_PATH = PROJECT_ROOT / "config" / "zone_notes.json"
 NOTE_DROP, NOTE_WARN = "제외", "경고"
 PRESERVATION_REASON = "아파트를 새로 짓지 않는 사업(주거환경관리·도시재생 등) — 새 아파트 권리 없음"
+# 기준 ⑥(2026-12-02 알파 "적용해줘"): 모아타운 밖 작은 단독 사업은 뺀다. 근거: "사업 규모가 너무 작음" 피드백 6건.
+SMALL_ALONE = re.compile(r"가로주택|소규모재건축|소규모재개발|자율주택")
+SMALL_ALONE_EXCEPT = re.compile(r"모아|관리지역")
+SMALL_ALONE_REASON = "작은 단독 사업(가로주택·소규모재건축, 모아타운 밖) — 사업 규모가 작아 사업성 매력이 낮아"
 try:
     ZONE_NOTES: list[dict[str, Any]] = json.loads(ZONE_NOTES_PATH.read_text(encoding="utf-8")).get("메모", [])
 except (OSError, json.JSONDecodeError):
@@ -131,7 +135,7 @@ except (OSError, json.JSONDecodeError):
 def zone_flags(text: str, zone_name: str, zone_type: str, notes: list[dict[str, Any]] | None = None) -> tuple[str, list[str]]:
     """매물 글(지역·동·구역·유형·초기구역을 이은 것) → (뺄 이유, 경고들).
 
-    뺄 이유: 구역 메모 '제외'(예: 대상지 철회) 또는 보존형 사업(기준 ②, NO_NEW_HOUSING). 없으면 "".
+    뺄 이유: 구역 메모 '제외'(예: 대상지 철회) > 보존형 사업(기준 ②) > 모아타운 밖 작은 단독 사업(기준 ⑥). 없으면 "".
     """
     notes = ZONE_NOTES if notes is None else notes
     hits = [note for note in notes if note.get("포함") and all(word in text for word in note["포함"])]
@@ -141,6 +145,8 @@ def zone_flags(text: str, zone_name: str, zone_type: str, notes: list[dict[str, 
         return drops[0], warnings
     if NO_NEW_HOUSING.search(f"{zone_name} {zone_type}"):
         return PRESERVATION_REASON, warnings
+    if SMALL_ALONE.search(f"{zone_name} {zone_type}") and not SMALL_ALONE_EXCEPT.search(text):
+        return SMALL_ALONE_REASON, warnings
     return "", warnings
 
 

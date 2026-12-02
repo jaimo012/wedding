@@ -116,7 +116,7 @@ def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
     """추천에서 뺄 이유(없으면 빈 글). 1차 거르기(구역·상세·탈락)는 pick 이 먼저 한다."""
     row = card["row"]
     if card.get("구역제외"):
-        return "구역 제외(철회·보존형 사업)"
+        return "구역 제외(철회·보존형·작은 단독 사업)"
     if housing_problem(card["detail"]):
         return "주택 아님(근생·오피스텔)"
     if row.get("접근판정") == "탈락":
