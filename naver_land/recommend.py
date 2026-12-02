@@ -62,7 +62,8 @@ def zone_info(row: dict[str, Any], jaegebal: dict[str, Any], signals: list[str])
 
 def tier_station_points(rules: dict[str, Any]) -> dict[str, tuple[float, float]]:
     """'1군역' 좌표(역 저장본 → 없으면 카카오 검색 후 저장). 못 찾은 역은 빠진다(로그)."""
-    names = (rules.get("지역군") or {}).get("1군역", [])
+    tiers = rules.get("지역군") or {}
+    names = (tiers.get("역예외") or {}).get("역") or tiers.get("1군역", [])
     if not names:
         return {}
     from naver_land.access import AccessJudge
@@ -207,21 +208,21 @@ def main(argv: list[str] | None = None) -> int:
     rules = load_rules()
     parser = argparse.ArgumentParser(description="매물 추천 카드 만들기")
     parser.add_argument("--per-tier", type=int, default=None, help="군마다 이 개수로(안 주면 notes 기준)")
-    parser.add_argument("--quotas", default=None, help="군별 개수 '1군,2군,3군' (예: 3,2,0)")
+    parser.add_argument("--quotas", default=None, help="군별 개수 '1군,2군,3군,4군' (예: 3,2,1,0)")
     parser.add_argument("--new-post", action="store_true", help="같은 날이라도 새 글로(2026-12-02-2 …)")
     parser.add_argument("--skip-decided", action="store_true", help="알파가 이미 판단(검토·보류)한 매물은 빼고 새 후보만")
     parser.add_argument("--title", default=None)
     parser.add_argument("--only", default=None, help="이 매물번호들만(쉼표) — Chatty 가 조사 뒤 고른 목록으로 글을 낼 때")
     args = parser.parse_args(argv)
     today = date.today()
-    quotas = {int(k): int(v) for k, v in (rules.get("군별추천개수") or {"1": 3, "2": 2, "3": 1}).items()}
+    quotas = {int(k): int(v) for k, v in (rules.get("군별추천개수") or {"1": 3, "2": 2, "3": 1, "4": 1}).items()}
     if args.per_tier is not None:
-        quotas = {tier: args.per_tier for tier in (1, 2, 3)}
+        quotas = {tier: args.per_tier for tier in (1, 2, 3, 4)}
     if args.quotas:
-        quotas = {tier: int(n) for tier, n in zip((1, 2, 3), args.quotas.split(","))}
+        quotas = {tier: int(n) for tier, n in zip((1, 2, 3, 4), args.quotas.split(","))}
     only = set(args.only.split(",")) if args.only else None
     if only:
-        quotas = {1: 99, 2: 99, 3: 99}
+        quotas = {1: 99, 2: 99, 3: 99, 4: 99}
     cards, counts = pick(rules, today, quotas, args.skip_decided, only)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     out = REPORT_DIR / f"recommend_{today.isoformat()}.md"

@@ -90,16 +90,25 @@ def housing_problem(detail: dict[str, Any]) -> str:
 
 
 def region_tier(region: str, rules: dict[str, Any], station_dists: dict[str, float] | None = None) -> int:
-    """지역 군(2026-12-02 알파): 서울 1군, 서울 중 2군 구(notes 기준 — 은평·노원·성북·관악·중랑) 2군, 그 밖(경기) 3군.
-    단 '1군역'(평촌역·연신내역) 반경 안이면 어느 지역이든 1군. station_dists = {역 이름: 매물까지 직선거리m}."""
+    """지역 군(2026-12-02 알파, 숫자·구 목록은 notes/recommend_rules.json '지역군'):
+    1군 = 서울 중 1군 구(강동·광진·동대문·동작·서초·성동·송파·용산·강남), 2군 = 그 밖 서울,
+    3군 = 서울 중 3군 구(은평·노원·성북·관악·중랑), 4군 = 경기.
+    역예외(평촌역·연신내역) 반경 안이면 그 군(2군)까지 올린다. station_dists = {역 이름: 매물까지 직선거리m}."""
     tiers = rules.get("지역군") or {}
-    radius = tiers.get("1군역반경m", 800)
-    if any(dist <= radius for dist in (station_dists or {}).values()):
-        return 1
     region = str(region or "")
+    parts = region.split()
     if not region.startswith("서울"):
-        return 3
-    return 2 if any(gu in region.split() for gu in tiers.get("2군_서울구", [])) else 1
+        base = int(tiers.get("경기_군", 4))
+    elif any(gu in parts for gu in tiers.get("1군_서울구", [])):
+        base = 1
+    elif any(gu in parts for gu in tiers.get("3군_서울구", [])):
+        base = 3
+    else:
+        base = int(tiers.get("서울_기본군", 2))
+    exception = tiers.get("역예외") or {}
+    if any(dist <= exception.get("반경m", 800) for dist in (station_dists or {}).values()):
+        return min(base, int(exception.get("군", 2)))
+    return base
 
 
 def lock_in(zone_type: str) -> bool:

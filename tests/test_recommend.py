@@ -97,26 +97,29 @@ class HousingTest(unittest.TestCase):
 
 
 class RegionTierTest(unittest.TestCase):
-    def test_tiers(self):
-        rules = {"지역군": {"2군_서울구": ["은평구", "노원구", "성북구", "관악구"]}}
-        self.assertEqual(region_tier("서울시 중랑구", rules), 1)
-        self.assertEqual(region_tier("서울시 관악구", rules), 2)
-        self.assertEqual(region_tier("경기도 성남시 중원구", rules), 3)
-        self.assertEqual(region_tier("경기도 남양주시", rules), 3)
+    RULES = {"지역군": {"1군_서울구": ["강동구", "광진구", "동대문구", "동작구", "서초구", "성동구", "송파구", "용산구", "강남구"],
+                       "3군_서울구": ["은평구", "노원구", "성북구", "관악구", "중랑구"], "서울_기본군": 2, "경기_군": 4,
+                       "역예외": {"역": ["평촌역", "연신내역"], "반경m": 800, "군": 2}}}
 
-    def test_station_exception_promotes_to_tier_one(self):
-        rules = {"지역군": {"2군_서울구": ["은평구"], "1군역": ["평촌역", "연신내역"], "1군역반경m": 800}}
-        self.assertEqual(region_tier("경기도 안양시 동안구", rules, {"평촌역": 500, "연신내역": 30000}), 1)
-        self.assertEqual(region_tier("서울시 은평구", rules, {"평촌역": 30000, "연신내역": 600}), 1)
-        self.assertEqual(region_tier("서울시 은평구", rules, {"평촌역": 30000, "연신내역": 1200}), 2)
-        self.assertEqual(region_tier("경기도 안양시 동안구", rules, {"평촌역": 1448}), 3)
+    def test_tiers(self):
+        self.assertEqual(region_tier("서울시 송파구", self.RULES), 1)
+        self.assertEqual(region_tier("서울시 강남구", self.RULES), 1)
+        self.assertEqual(region_tier("서울시 마포구", self.RULES), 2)
+        self.assertEqual(region_tier("서울시 중랑구", self.RULES), 3)
+        self.assertEqual(region_tier("경기도 성남시 중원구", self.RULES), 4)
+
+    def test_station_exception_lifts_to_tier_two(self):
+        self.assertEqual(region_tier("경기도 안양시 동안구", self.RULES, {"평촌역": 500}), 2)
+        self.assertEqual(region_tier("서울시 은평구", self.RULES, {"연신내역": 600}), 2)
+        self.assertEqual(region_tier("서울시 은평구", self.RULES, {"연신내역": 1200}), 3)
+        self.assertEqual(region_tier("서울시 송파구", self.RULES, {"연신내역": 100}), 1)
 
 
 class ByTierTest(unittest.TestCase):
     def test_quota_per_tier(self):
         from naver_land.recommend import by_tier
         cards = [{"군": 1, "n": i} for i in range(5)] + [{"군": 2, "n": 9}, {"군": 3, "n": 10}, {"군": 3, "n": 11}]
-        picked = by_tier(cards, {1: 3, 2: 2, 3: 1})
+        picked = by_tier(cards, {1: 3, 2: 2, 3: 1, 4: 0})
         self.assertEqual([c["n"] for c in picked], [0, 1, 2, 9, 10])
 
 
