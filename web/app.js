@@ -8,6 +8,7 @@
   const VERDICT_ORDER = ["통과", "권리확인", "보류"];
   // 내 판단 3단계(2026-12-02 알파): 검토 대상 / 보류(목록에 남김) / 제외(정말 뺌). 이름은 여기 세 값만 바꾼다. 예전 "탈락"은 "제외"로 읽는다.
   const PICK = "검토", HOLD = "보류", DROP = "제외";
+  const GUESS_MARK = " (추정)"; // 좌표로 찾은 번지 표시(publish_site.fill_hidden_lots 와 같은 글자)
   const DECISIONS = ["미정", PICK, HOLD, DROP];
   const LEGACY_STATE = { "탈락": DROP };
   const DEC_CLASS = { [PICK]: "pick", [HOLD]: "hold", [DROP]: "drop" }; // 내 판단 색(검토 초록·보류 주황·제외 빨강)
@@ -174,7 +175,7 @@
       return text.split(",")[0].replace(/^(서울특별시|서울시|경기도)\s+(\S+[시군]\s+)?\S+[구시군]\s+/, "").trim();
     }
     // 매매: 상세에서 지번을 얻었으면 지번, 아니면 동까지만(네이버가 지번을 가린 매물)
-    return addresses[item.id] || item.dong || "";
+    return addresses[item.id] ? addressOf(item).text : item.dong || "";
   }
   /** 재개발닷컴·카카오맵 검색에 그대로 붙일 주소. 매매는 잠긴 주소를 못 풀면 '구 동'까지만(full=false). */
   function addressOf(item) {
@@ -183,7 +184,11 @@
       const full = item.jibun ? `${region} ${item.jibun}` : String(item.title || "").split(",")[0];
       return { text: full.trim(), full: true };
     }
-    if (addresses[item.id]) return { text: addresses[item.id], full: true };
+    if (addresses[item.id]) {
+      // 번지 숨긴 매물은 같은 집 번지나 좌표로 찾은 번지 — 좌표 추정이면 끝에 ' (추정)'이 붙어 온다(publish_site.fill_hidden_lots)
+      const raw = addresses[item.id], guess = raw.endsWith(GUESS_MARK);
+      return { text: guess ? raw.slice(0, -GUESS_MARK.length) : raw, full: true, guess };
+    }
     return { text: `${region} ${item.dong || ""}`.trim(), full: false };
   }
   // 중개사 연락처·설명 글은 잠긴 조각 파일(private/NN.json)에 있다 — 상세를 열 때 그 조각만 받아 비밀 문구로 푼다.
@@ -219,11 +224,10 @@
   /** 카톡 복사(2026-12-03 알파): 기본정보 → 구역정보 → 추천사유 → 검토필요. */
   function itemKakao(item) {
     const d = analysisOf(item) || {};
-    const { text: address, full } = addressOf(item);
+    const { text: address, full, guess } = addressOf(item);
     const lift = d.elevators === 0 ? "없음" : d.elevators ? "있음" : "?";
-    const kakaoLink = item.lat && item.lng ? `https://map.kakao.com/link/roadview/${item.lat},${item.lng}` : "";
     const basic = item.kind === "villa" ? [
-      `주소: ${address}${full ? "" : ` (${lotNote(item)})`}`,
+      `주소: ${address}${full ? (guess ? " (추정 번지)" : "") : ` (${lotNote(item)})`}`,
       `가격: ${priceText(item)}${item.value?.text ? ` (${item.value.text})` : ""}`,
       `면적: 전용 ${item.areaSqm ?? "?"}㎡${item.areaPyeong ? ` (${item.areaPyeong}평)` : ""}${d.rooms ? ` · 방 ${d.rooms}` : ""}${d.baths ? ` · 욕실 ${d.baths}` : ""}`,
       `층: ${item.floor || "?"}층 · 엘베 ${lift}${d.parking ? ` · 주차 ${d.parking === "Y" ? "가능" : "불가"}` : ""}`,
@@ -231,7 +235,6 @@
       item.station ? `역: ${item.station}` : "",
       d.moveIn ? `입주: ${d.moveIn}${d.moveInTalk ? ` (${d.moveInTalk})` : ""}` : "",
       safeUrl(item.link) ? `매물: ${item.link}` : "",
-      kakaoLink ? `로드뷰: ${kakaoLink}` : "",
     ] : [
       `사건: ${item.caseNo}${item.itemNo ? ` [${item.itemNo}]` : ""} · ${item.court || ""}`,
       `주소: ${address}`,
@@ -292,14 +295,14 @@
     return "중개사가 번지를 안 올린 매물 — 중개사 문의";
   }
   function addressRow(item) {
-    const { text, full } = addressOf(item);
+    const { text, full, guess } = addressOf(item);
     if (!text) return null;
     return el("div", { class: "addr" },
-      el("span", { class: "addr-text", text: full ? text : `${text} (${lotNote(item)})` }),
+      el("span", { class: "addr-text", text: full ? `${text}${guess ? " (좌표로 추정한 번지)" : ""}` : `${text} (${lotNote(item)})` }),
       el("button", { type: "button", class: "addr-copy", text: "주소 복사", onclick: async (event) => {
         event.stopPropagation();
         const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
-        toast(ok ? `'${text}' 복사했어 — 재개발닷컴 검색창에 붙여 넣어` : "복사 실패 — 길게 눌러 직접 복사해");
+        toast(ok ? `'${text}' 복사했어${guess ? "(추정 번지)" : ""} — 재개발닷컴 검색창에 붙여 넣어` : "복사 실패 — 길게 눌러 직접 복사해");
       } }));
   }
   function jaegebalLink(item, label = "재개발닷컴") {

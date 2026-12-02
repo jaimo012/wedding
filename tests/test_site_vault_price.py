@@ -126,3 +126,32 @@ class LoginFromEnvTest(unittest.TestCase):
                 self.assertEqual(unwrap_login(json.loads(first), "좋은비밀번호2027"), "시트비밀")
                 publish_site.write_login()  # 비밀번호가 그대로면 다시 잠그지 않는다
                 self.assertEqual((site / "login.json").read_text(encoding="utf-8"), first)
+
+
+class LotGuessTest(unittest.TestCase):
+    """번지 숨긴 매물 번지 채우기(2026-12-03 알파: 로그인해도 주소 복사가 막힘)."""
+    ITEMS = [
+        {"id": "v:1", "dong": "녹번동", "areaSqm": 58, "floor": "3/4", "priceManwon": 42000, "lat": 37.603678, "lng": 126.934360},
+        {"id": "v:2", "dong": "녹번동", "areaSqm": 58, "floor": "3/4", "priceManwon": 42000, "lat": 37.603690, "lng": 126.934370},
+        {"id": "v:3", "dong": "녹번동", "areaSqm": 60, "floor": "2/4", "priceManwon": 40000, "lat": 37.604000, "lng": 126.935000},
+    ]
+
+    def test_twin_then_coordinate(self):
+        import tempfile
+        from pathlib import Path
+
+        from naver_land.lot_guess import coord_lots, twin_lots
+        lots = {"v:1": "녹번동 35-78"}
+        twins = twin_lots(self.ITEMS, lots)
+        self.assertEqual(twins, {"v:2": "녹번동 35-78"})
+        calls = []
+        def fetch(lat, lng):
+            calls.append((lat, lng))
+            return "녹번동 35-90"
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / "cache.json"
+            found = coord_lots(self.ITEMS, skip=set(lots) | set(twins), fetch=fetch, cache_path=cache)
+            self.assertEqual(found, {"v:3": "녹번동 35-90"})
+            again = coord_lots(self.ITEMS, skip=set(lots) | set(twins), fetch=fetch, cache_path=cache)
+            self.assertEqual(again, found)
+        self.assertEqual(len(calls), 1)  # 두 번째는 캐시

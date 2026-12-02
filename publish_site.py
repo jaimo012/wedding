@@ -405,6 +405,21 @@ def auction_item(row: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def fill_hidden_lots(villa: list[dict[str, Any]], lots: dict[str, str], addresses: dict[str, str]) -> None:
+    """번지 숨긴 매물의 주소를 채운다(2026-12-03 알파: 로그인해도 주소 복사가 막힘).
+    같은 집 다른 매물이 공개한 번지 → 그대로, 없으면 좌표로 찾은 번지 + ' (추정)'. 둘 다 잠긴 칸에만 들어간다."""
+    from naver_land.lot_guess import GUESS_MARK, coord_lots, twin_lots
+
+    region_of = {item["id"]: item.get("region", "") for item in villa}
+    twins = twin_lots(villa, lots)
+    for item_id, lot in twins.items():
+        addresses[item_id] = full_address(region_of[item_id], lot)
+    guessed = coord_lots(villa, skip=set(lots) | set(twins))
+    for item_id, lot in guessed.items():
+        addresses[item_id] = full_address(region_of[item_id], lot) + GUESS_MARK
+    print(f"[번지] 공개 {len(lots)} · 같은 집 번지 {len(twins)} · 좌표 추정 {len(guessed)} · 못 채움 {len(villa) - len(lots) - len(twins) - len(guessed)}")
+
+
 def apply_zone_flags(item: dict[str, Any]) -> None:
     """구역 메모·보존형 사업(2026-12-02 알파 기준 ②③④⑤) → outReason(보드 '빠진 것' 이유)·zoneWarnings(카드 경고)."""
     from naver_land.recommend_rules import zone_flags
@@ -495,10 +510,12 @@ def main() -> int:
     secret = feedback_secret()
     sealer = Sealer(secret) if secret else None
     addresses = {}
+    lots: dict[str, str] = {}
     shards: dict[str, dict[str, str]] = {}
     for item in villa:
         lot = (item["detail"] or {}).pop("jibun", "") if item["detail"] else ""
         if lot:
+            lots[item["id"]] = lot
             addresses[item["id"]] = full_address(item.get("region", ""), lot)
         # 중개사 연락처·설명 글(이름·전화가 섞여 있다)은 잠가서 조각 파일로 — 상세를 열 때 그 조각만 받아 푼다(2026-12-02 알파)
         private = {key: item["detail"].pop(key) for key in PRIVATE_DETAIL_KEYS if item["detail"] and item["detail"].get(key)}
@@ -507,6 +524,7 @@ def main() -> int:
         if item["detail"] and item["detail"].get("headline"):
             item["detail"]["headline"] = mask_contacts(item["detail"]["headline"])
         item["feature"] = mask_contacts(item.get("feature", ""))
+    fill_hidden_lots(villa, lots, addresses)
     write_private_shards(shards)
     write_login()
     data = {
@@ -534,6 +552,9 @@ def main() -> int:
 
     post_addresses: dict[str, str] = {}
     posts = site_posts(addresses=post_addresses)
+    for item_id, text in addresses.items():  # 게시판 카드도 번지 숨긴 매물은 같은 집 번지·좌표 추정 번지로 채운다
+        if item_id in post_addresses and not post_addresses[item_id]:
+            post_addresses[item_id] = text
     (SITE_DIR / "recommend.json").write_text(json.dumps({"updated": data["updated"], "posts": posts,
                                                          "vault": build_vault(post_addresses, secret, sealer)},
                                                         ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

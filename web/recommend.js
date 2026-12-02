@@ -200,11 +200,17 @@
     box.append(el("p", { class: "fb-title", text: "내 피드백" }), decisionRow, el("p", { class: "fb-sub", text: "이유 (여러 개)" }), chips, note, ...otherLines);
     return box;
   }
+  const GUESS_MARK = " (추정)"; // 좌표로 찾은 번지 표시(publish_site.fill_hidden_lots)
+  /** {text, full, guess} — 좌표 추정 번지는 끝 표시를 떼고 guess 로 알려 준다. */
+  function addressInfo(id, fallback) {
+    const raw = addresses[id] || "";
+    const guess = raw.endsWith(GUESS_MARK);
+    return { text: raw ? (guess ? raw.slice(0, -GUESS_MARK.length) : raw) : fallback, full: Boolean(raw), guess };
+  }
   function addressLine(id, fallback) {
-    const full = addresses[id];
-    const text = full || fallback;
+    const { text, full, guess } = addressInfo(id, fallback);
     return el("div", { class: "addr" }, [
-      el("span", { class: "addr-text", text: full ? text : `${fallback} (${syncReady() ? "중개사가 번지를 안 올린 매물 — 중개사 문의" : "번지는 로그인하면 보여"})` }),
+      el("span", { class: "addr-text", text: full ? `${text}${guess ? " (좌표로 추정한 번지)" : ""}` : `${fallback} (${syncReady() ? "번지를 못 찾은 매물 — 중개사 문의" : "번지는 로그인하면 보여"})` }),
       el("button", { type: "button", class: "btn small ghost", text: "주소 복사", onclick: async () => {
         const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
         toast(ok ? `'${text}' 복사했어 — 재개발닷컴 검색창에 붙여 넣어` : `복사 실패 — 직접 길게 눌러 복사해`);
@@ -271,7 +277,8 @@
     const elevator = h.elevator === 0 || h.elevator === "0" ? "없음" : h.elevator ? "있음" : "?";
     const parking = b.parking === "Y" ? "가능" : b.parking === "N" ? "불가" : "?";
     const pyeong = Number(h.area) ? ` (${(Number(h.area) / 3.3058).toFixed(1)}평)` : "";
-    const address = addresses[card.id] || `${card.region} ${card.title.split(" ").pop()} (번지 미공개)`.replace("서울시", "서울특별시");
+    const info = addressInfo(card.id, `${card.region} ${card.title.split(" ").pop()}`.replace("서울시", "서울특별시"));
+    const address = `${info.text}${info.full ? (info.guess ? " (추정 번지)" : "") : syncReady() ? " (번지 미공개)" : " (번지는 로그인하면 보여)"}`;
     const memo = window.WDVault.splitMemo(card.memo);
     return window.WDVault.kakaoText(
       [`[${card.verdict || "결론 전"}] ${card.title} · ${eok(card.price)}`, card.line],
@@ -285,7 +292,6 @@
           `역: ${p.station || "?"} ${p.dist || "?"}m · 역보다 ${p.climb || "?"}m`,
           `입주: ${card.moveIn.when} (세입자 ${card.moveIn.tenant})`,
           safeUrl(card.link) ? `매물: ${card.link}` : "",
-          safeUrl(card.roadview) ? `로드뷰: ${card.roadview}` : "",
         ]],
         ["구역정보", [
           [...new Set([card.zone.name, card.zone.type, card.zone.stage].filter(Boolean))].join(" · "),
