@@ -150,8 +150,11 @@ textarea { width: 100%; margin-top: 10px; font: inherit; font-size: 16px; color:
 .rich li { margin: 3px 0; }
 
 /* JSON 복사 버튼 줄 */
-.json-row { display: flex; justify-content: flex-end; margin: 6px 0; }
+.json-row { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
 
 /* 논의 기록(질문 → 답) */
 .thread-title { margin: 14px 0 0; }
 .ask { margin: 2px 0 6px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--card); border-radius: 6px; font-weight: 700; }
+/* 카톡 복사 버튼(2026-12-03 알파) — 카카오 노랑 */
+.kakao-copy { background: #fee500; border-color: #fee500; color: #191919; font-weight: 800; }
+.kakao-copy:hover { filter: brightness(.96); }

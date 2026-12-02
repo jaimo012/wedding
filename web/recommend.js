@@ -265,6 +265,44 @@
     } });
   }
 
+  /* ---------- 카톡 복사(2026-12-03 알파): 기본정보 → 구역정보 → 추천사유 → 검토필요 ---------- */
+  function cardKakao(card) {
+    const h = card.home, b = card.building, p = card.place;
+    const elevator = h.elevator === 0 || h.elevator === "0" ? "없음" : h.elevator ? "있음" : "?";
+    const parking = b.parking === "Y" ? "가능" : b.parking === "N" ? "불가" : "?";
+    const pyeong = Number(h.area) ? ` (${(Number(h.area) / 3.3058).toFixed(1)}평)` : "";
+    const address = addresses[card.id] || `${card.region} ${card.title.split(" ").pop()} (번지 미공개)`.replace("서울시", "서울특별시");
+    const memo = window.WDVault.splitMemo(card.memo);
+    return window.WDVault.kakaoText(
+      [`[${card.verdict || "결론 전"}] ${card.title} · ${eok(card.price)}`, card.line],
+      [
+        ["기본정보", [
+          `주소: ${address}`,
+          `가격: ${eok(card.price)}${card.value?.text ? ` (${card.value.text})` : ""}`,
+          `면적: 전용 ${h.area}㎡${pyeong} · 방 ${h.rooms ?? "?"} · 욕실 ${h.baths ?? "?"}`,
+          `층: ${h.floor}층 · 엘베 ${elevator} · 주차 ${parking}`,
+          b.year || b.share ? `건물: ${b.year ? `${b.year}년` : "연식 ?"}${b.share ? ` · 대지지분 ${b.share}㎡` : ""}` : "",
+          `역: ${p.station || "?"} ${p.dist || "?"}m · 역보다 ${p.climb || "?"}m`,
+          `입주: ${card.moveIn.when} (세입자 ${card.moveIn.tenant})`,
+          safeUrl(card.link) ? `매물: ${card.link}` : "",
+          safeUrl(card.roadview) ? `로드뷰: ${card.roadview}` : "",
+        ]],
+        ["구역정보", [
+          [...new Set([card.zone.name, card.zone.type, card.zone.stage].filter(Boolean))].join(" · "),
+          `매수 제한: ${card.sale.verdict} — ${card.sale.reasons.join(" / ")}`,
+          card.zone.basis ? `근거: ${card.zone.basis}` : "",
+        ]],
+        ["추천사유", memo.good.length ? memo.good : card.pros || []],
+        ["검토필요", [...(card.cautions || []).map((t) => `⚠ ${t}`), ...(memo.check.length ? memo.check : card.cons || []), ...(card.checks || [])]],
+      ]);
+  }
+  function kakaoButton(card) {
+    return el("button", { type: "button", class: "btn small kakao-copy", text: "카톡 복사", onclick: async () => {
+      const ok = await window.WDVault.copyText(cardKakao(card));
+      toast(ok ? `카톡용으로 복사했어${addresses[card.id] ? "" : " — 번지는 로그인해야 들어가"}` : "복사 실패 — 다시 눌러 줘");
+    } });
+  }
+
   /* ---------- 추천 종합 표(글 맨 위) — 줄을 누르면 그 카드로 ---------- */
   function summaryTable(post) {
     const head = ["#", "군", "매물", "가격", "전용", "대지 평당", "역", "구역·단계", "입주", "결론", "내 판단"];
@@ -318,7 +356,7 @@
         safeUrl(card.link) ? el("a", { class: "btn", href: card.link, target: "_blank", rel: "noopener", text: "매물 보기" }) : null,
         safeUrl(card.roadview) ? el("a", { class: "btn ghost", href: card.roadview, target: "_blank", rel: "noopener", text: "로드뷰" }) : null,
       ]),
-      el("div", { class: "json-row" }, copyJsonButton("이 매물 JSON 복사", () => cardJson(card, post))),
+      el("div", { class: "json-row" }, [kakaoButton(card), copyJsonButton("이 매물 JSON 복사", () => cardJson(card, post))]),
       el("dl", { class: "facts" }, [
         row("집", `전용 ${h.area}㎡ · 방 ${h.rooms ?? "?"} · 욕실 ${h.baths ?? "?"} · ${h.dir || "향 ?"} · ${h.floor}층 · 엘베 ${elevator}`),
         row("건물", `${b.year || "?"}년 · ${b.structure || "구조 ?"} · ${b.households ?? "?"}세대 · 주차 ${parking} · 지분 ${b.share ?? "?"}㎡`),

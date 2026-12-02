@@ -216,6 +216,61 @@
     const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
     toast(ok ? `JSON 복사했어 (${Math.round(text.length / 1000)}천 자)${syncReady() ? "" : " — 로그인 전이라 번지·중개사·다른 사람 판단은 빠짐"}` : "복사 실패 — 다시 눌러 줘");
   }
+  /** 카톡 복사(2026-12-03 알파): 기본정보 → 구역정보 → 추천사유 → 검토필요. */
+  function itemKakao(item) {
+    const d = analysisOf(item) || {};
+    const { text: address, full } = addressOf(item);
+    const lift = d.elevators === 0 ? "없음" : d.elevators ? "있음" : "?";
+    const kakaoLink = item.lat && item.lng ? `https://map.kakao.com/link/roadview/${item.lat},${item.lng}` : "";
+    const basic = item.kind === "villa" ? [
+      `주소: ${address}${full ? "" : ` (${lotNote(item)})`}`,
+      `가격: ${priceText(item)}${item.value?.text ? ` (${item.value.text})` : ""}`,
+      `면적: 전용 ${item.areaSqm ?? "?"}㎡${item.areaPyeong ? ` (${item.areaPyeong}평)` : ""}${d.rooms ? ` · 방 ${d.rooms}` : ""}${d.baths ? ` · 욕실 ${d.baths}` : ""}`,
+      `층: ${item.floor || "?"}층 · 엘베 ${lift}${d.parking ? ` · 주차 ${d.parking === "Y" ? "가능" : "불가"}` : ""}`,
+      d.builtYear || d.landShareSqm ? `건물: ${d.builtYear ? `${d.builtYear}년` : "?"}${d.landShareSqm ? ` · 대지지분 ${d.landShareSqm}㎡` : ""}` : "",
+      item.station ? `역: ${item.station}` : "",
+      d.moveIn ? `입주: ${d.moveIn}${d.moveInTalk ? ` (${d.moveInTalk})` : ""}` : "",
+      safeUrl(item.link) ? `매물: ${item.link}` : "",
+      kakaoLink ? `로드뷰: ${kakaoLink}` : "",
+    ] : [
+      `사건: ${item.caseNo}${item.itemNo ? ` [${item.itemNo}]` : ""} · ${item.court || ""}`,
+      `주소: ${address}`,
+      `가격: 최저 ${priceText(item)} · 감정 ${manwonLabel(item.appraisal / 10000)} (${item.ratio ?? "-"}%)`,
+      `면적: 건물 ${item.areaPyeong ?? "?"}평(${item.areaSqm ?? "?"}㎡)${item.landPyeong ? ` · 토지 ${item.landPyeong}평` : ""}`,
+      `매각기일: ${item.saleDate || "?"} · ${item.status || ""}${item.failCount ? ` ${item.failCount}회` : ""}`,
+    ];
+    const zoneLine = [...new Set([item.zoneName, item.zoneType, item.zoneStage].filter(Boolean))].join(" · ");
+    return window.WDVault.kakaoText(
+      [`[${stateOf(item)}${decisionOf(item) !== "미정" ? ` · 내 판단 ${decisionOf(item)}` : ""}] ${shortRegion(item.region)} ${item.kind === "villa" ? item.title || item.dong : item.title} · ${priceText(item)}`],
+      [
+        ["기본정보", basic],
+        ["구역정보", [
+          `구역 판정: ${item.zone || "?"}${zoneLine ? ` — ${zoneLine}` : ""}`,
+          item.early ? `같은 동 초기 구역: ${item.early}` : "",
+          item.zoneSource ? `근거: ${item.zoneSource}` : "",
+        ]],
+        ["추천사유", [
+          item.stageClass === "초기" ? "초기 단계 구역" : "",
+          ...(d.goods || []),
+          item.roadview?.grade === "좋음" ? `로드뷰 좋음: ${item.roadview.note}` : "",
+          item.value?.compare ? `가격: ${item.value.compare}` : "",
+        ]],
+        ["검토필요", [
+          outReason(item) ? `빠진 이유: ${outReason(item)}` : "",
+          item.buyWarning ? `⚠ ${item.buyWarning}` : "",
+          ...zoneNotes(item).map((t) => `⚠ ${t}`),
+          ...(d.drops || []).map((t) => `탈락 사유: ${t}`),
+          ...(d.checks || []),
+          item.roadview && item.roadview.grade !== "좋음" ? `로드뷰 ${item.roadview.grade}: ${item.roadview.note}` : "",
+          item.reason ? `확인할 것: ${item.reason}` : "",
+          notes[item.id] ? `내 메모: ${notes[item.id]}` : "",
+        ]],
+      ]);
+  }
+  async function copyItemKakao(item) {
+    const ok = window.WDVault ? await window.WDVault.copyText(itemKakao(item)) : false;
+    toast(ok ? `카톡용으로 복사했어${addressOf(item).full ? "" : " — 번지는 빠졌어"}` : "복사 실패 — 다시 눌러 줘");
+  }
   function privateSection(item) {
     const box = section("중개사·설명", el("p", { class: "hint", text: syncReady() ? "불러오는 중…" : "중개사 연락처와 설명 글은 로그인한 기기에서만 보여." }));
     if (!syncReady()) return box;
@@ -881,7 +936,9 @@
       el("h2", { id: "detailTitle", text: isVilla ? (item.title || item.dong) : `${item.caseNo}${item.itemNo ? ` [${item.itemNo}]` : ""}` }),
       el("div", { class: "sub", text: isVilla ? item.region : item.title }),
       addressRow(item),
-      el("div", { class: "json-row" }, el("button", { type: "button", class: "addr-copy", text: "이 매물 JSON 복사", onclick: () => copyItemJson(item) })),
+      el("div", { class: "json-row" },
+        el("button", { type: "button", class: "addr-copy kakao-copy", text: "카톡 복사", onclick: () => copyItemKakao(item) }),
+        el("button", { type: "button", class: "addr-copy", text: "이 매물 JSON 복사", onclick: () => copyItemJson(item) })),
       el("div", { class: "detail-price" },
         el("span", { class: "price", text: priceText(item) }),
         isVilla ? null : el("small", { text: ` 감정 ${manwonLabel(item.appraisal / 10000)} · ${item.ratio ?? "-"}%` }),

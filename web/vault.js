@@ -229,6 +229,32 @@
       if (next.secret && next.secret !== sync.secret) location.reload();
     });
   }
-  if (typeof window !== "undefined") window.WDVault = { openVault, openToken, copyText, login, saveSync, watchLogin };
+  /* ---------- 카톡 복사 글(2026-12-03 알파: 기본정보 → 구역정보 → 추천사유 → 검토필요 순) ----------
+     head = 맨 위 줄들, sections = [[제목, 줄들], ...]. 빈 줄·빈 칸은 뺀다. */
+  function kakaoText(head, sections) {
+    const clean = (lines) => (lines || []).map((line) => String(line ?? "").trim()).filter((line) => line && !/undefined|null/.test(line));
+    const blocks = [clean(head).join("\n")];
+    for (const [title, lines] of sections) {
+      const body = clean(lines);
+      if (body.length) blocks.push([`■ ${title}`, ...body.map((line) => (line.startsWith("·") ? line : `· ${line}`))].join("\n"));
+    }
+    return blocks.filter(Boolean).join("\n\n");
+  }
+  /** Chatty 메모(소제목 줄 + '- ' 줄)를 좋은 쪽 / 걸리는 쪽으로 나눈다. 소제목에 '좋은·왜·이유'면 좋은 쪽, '걸리·위험·확인·할 일·판단'이면 걸리는 쪽. */
+  function splitMemo(memo) {
+    const good = [], check = [];
+    let bucket = null;
+    for (const raw of String(memo || "").split("\n")) {
+      const line = raw.trim();
+      if (!line || line.startsWith("출처")) continue;
+      if (!line.startsWith("-")) {
+        bucket = /좋은|왜|이유|장점/.test(line) ? good : /걸리|위험|확인|할 일|판단|주의/.test(line) ? check : null;
+        continue;
+      }
+      if (bucket) bucket.push(line.replace(/^-\s*/, ""));
+    }
+    return { good, check };
+  }
+  if (typeof window !== "undefined") window.WDVault = { openVault, openToken, copyText, login, saveSync, watchLogin, kakaoText, splitMemo };
   if (typeof module !== "undefined") module.exports = { openVault, openToken, secretFromPassword };
 })();
