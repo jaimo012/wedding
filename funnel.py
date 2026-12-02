@@ -35,7 +35,7 @@ def _load(path: Path) -> Any:
 
 def _secret() -> str:
     env = PROJECT_ROOT / ".env"
-    match = re.search(r"^FEEDBACK_SECRET=(.*)$", env.read_text(encoding="utf-8"), re.M) if env.exists() else None
+    match = re.search(r"^FEEDBACK_SECRET=(.*)$", env.read_text(encoding="utf-8-sig"), re.M) if env.exists() else None
     return match.group(1).strip() if match else ""
 
 

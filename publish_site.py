@@ -73,13 +73,47 @@ LOGIN_SOURCE = PROJECT_ROOT / "notes" / "board_login.json"
 LOGIN_KEYS = ("v", "salt", "iter", "token")
 
 
-def write_login() -> None:
-    """비밀번호 로그인용 잠긴 값(set_board_password.py 가 만든 것)을 site/login.json 으로 싣는다.
+ENV_PATH = PROJECT_ROOT / ".env"
+LOGIN_ENV_KEY = "BOARD_PASSWORD"
 
-    없으면 login.json 을 지운다 — 화면은 예전처럼 비밀 문구를 직접 받는다. 비밀번호 자체는 어디에도 없다.
+
+def board_password() -> str:
+    """보드 로그인 비밀번호(.env BOARD_PASSWORD, 알파가 직접 넣는다). 없으면 빈 글. 메모장 BOM·따옴표도 견딘다."""
+    if not ENV_PATH.exists():
+        return ""
+    match = re.search(rf"^{LOGIN_ENV_KEY}=(.*)$", ENV_PATH.read_text(encoding="utf-8-sig"), re.M)
+    return match.group(1).strip().strip('"').strip("'") if match else ""
+
+
+def _login_matches(login: dict[str, Any], password: str, secret: str) -> bool:
+    """저장된 잠긴 값이 지금 비밀번호·비밀 문구와 맞는지(맞으면 다시 안 잠가서 사이트 파일이 매번 안 바뀐다)."""
+    from naver_land.site_vault import unwrap_login
+
+    try:
+        return unwrap_login(login, password) == secret
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
+def write_login() -> None:
+    """비밀번호 로그인용 잠긴 값을 site/login.json 으로 싣는다(2026-12-02 알파).
+
+    .env 에 BOARD_PASSWORD 가 있으면 그걸로 비밀 문구를 잠가 notes/board_login.json 에 두고 쓴다(비밀번호가 바뀌면 새로 잠금).
+    둘 다 없으면 login.json 을 지운다 — 화면은 예전처럼 비밀 문구를 직접 받는다. 비밀번호 자체는 사이트에 없다.
     """
+    from naver_land.site_vault import wrap_login
+
     target = SITE_DIR / "login.json"
     login = load_json(LOGIN_SOURCE)
+    password, secret = board_password(), feedback_secret()
+    if password and secret and not _login_matches(login, password, secret):
+        try:
+            login = wrap_login(secret, password)
+            LOGIN_SOURCE.parent.mkdir(parents=True, exist_ok=True)
+            LOGIN_SOURCE.write_text(json.dumps(login, ensure_ascii=False), encoding="utf-8")
+            print("[알림] 보드 로그인 비밀번호를 새로 잠갔어(.env BOARD_PASSWORD)")
+        except ValueError as error:
+            print(f"[주의] 보드 로그인 비밀번호를 못 씀: {error} — 예전 값으로 둔다")
     if not all(login.get(key) for key in LOGIN_KEYS):
         target.unlink(missing_ok=True)
         return

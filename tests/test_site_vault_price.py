@@ -101,3 +101,27 @@ class LoginWrapTest(unittest.TestCase):
                 source.unlink()
                 publish_site.write_login()
                 self.assertFalse((site / "login.json").exists())
+
+
+class LoginFromEnvTest(unittest.TestCase):
+    """.env BOARD_PASSWORD 로 잠그기(2026-12-02 알파: 터미널 입력 대신 .env 에 직접)."""
+
+    def test_env_password_wraps_once(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        import publish_site
+        from naver_land.site_vault import unwrap_login
+        with tempfile.TemporaryDirectory() as folder:
+            env, source, site = Path(folder) / ".env", Path(folder) / "board_login.json", Path(folder) / "site"
+            env.write_text("﻿FEEDBACK_SECRET=시트비밀\nBOARD_PASSWORD=\"좋은비밀번호2027\"\n", encoding="utf-8")
+            with patch.object(publish_site, "ENV_PATH", env), patch.object(publish_site, "LOGIN_SOURCE", source), \
+                    patch.object(publish_site, "SITE_DIR", site), patch.object(publish_site, "feedback_secret", return_value="시트비밀"):
+                self.assertEqual(publish_site.board_password(), "좋은비밀번호2027")
+                publish_site.write_login()
+                first = (site / "login.json").read_text(encoding="utf-8")
+                self.assertEqual(unwrap_login(json.loads(first), "좋은비밀번호2027"), "시트비밀")
+                publish_site.write_login()  # 비밀번호가 그대로면 다시 잠그지 않는다
+                self.assertEqual((site / "login.json").read_text(encoding="utf-8"), first)
