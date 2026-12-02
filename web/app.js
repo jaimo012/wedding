@@ -283,7 +283,12 @@
         ["전화", p.realtorPhone ? p.realtorPhone.split(" / ").flatMap((phone, i) => [i ? " / " : null,
           el("a", { href: `tel:${phone.replace(/[^0-9+]/g, "")}`, text: phone })]) : ""],
         ["주소", p.realtorAddress || ""], ["등록번호", p.realtorRegNo || ""],
-      ]), p.description ? el("div", { class: "desc", text: p.description }) : null] : [el("p", { class: "hint", text: "이 매물은 잠긴 중개사 정보가 없어." })];
+      ]),
+      // 연락처 저장(2026-12-03 알파): '대표이름 중개사 (중개소명)' + 전화 + 주소를 휴대폰 연락처로
+      p.realtorPhone ? el("div", { class: "json-row" }, el("button", { type: "button", class: "addr-copy contact-save", text: "연락처 저장",
+        onclick: () => { window.WDVault.saveContact(p, `${shortRegion(item.region)} ${item.title || item.dong} ${priceText(item)} — 네이버 매물 ${item.id.split(":")[1]}`);
+          toast("연락처 파일을 받았어 — 열면 연락처에 추가돼"); } })) : null,
+      p.description ? el("div", { class: "desc", text: p.description }) : null].filter(Boolean) : [el("p", { class: "hint", text: "이 매물은 잠긴 중개사 정보가 없어." })];
       box.replaceChildren(el("h3", { text: "중개사·설명" }), ...parts.filter(Boolean));
     });
     return box;

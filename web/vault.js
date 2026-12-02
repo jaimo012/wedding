@@ -261,6 +261,40 @@
     }
     return { good, check };
   }
-  if (typeof window !== "undefined") window.WDVault = { openVault, openToken, copyText, login, saveSync, watchLogin, kakaoText, splitMemo };
+  /* ---------- 중개사 연락처 저장(2026-12-03 알파) ----------
+     이름 = "대표이름 중개사 (중개소명)", 전화(여러 개면 다), 주소. 휴대폰 연락처 앱이 읽는 vCard(.vcf) 파일로 받는다. */
+  const phonesOf = (text) => String(text || "").split(/\s*[\/,]\s*/).map((p) => p.trim()).filter((p) => /\d{3,}/.test(p));
+  const vcardEscape = (text) => String(text || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  function contactName(realtor) {
+    const office = String(realtor.realtor || "").trim(), ceo = String(realtor.realtorCeo || "").trim();
+    return ceo ? `${ceo} 중개사${office ? ` (${office})` : ""}` : office || "중개사";
+  }
+  function vcard(realtor, note = "") {
+    const name = contactName(realtor);
+    const lines = ["BEGIN:VCARD", "VERSION:3.0", `FN:${vcardEscape(name)}`, `N:${vcardEscape(name)};;;;`];
+    if (realtor.realtor) lines.push(`ORG:${vcardEscape(realtor.realtor)}`);
+    for (const phone of phonesOf(realtor.realtorPhone)) lines.push(`TEL;TYPE=${phone.startsWith("01") ? "CELL" : "WORK"},VOICE:${phone}`);
+    if (realtor.realtorAddress) lines.push(`ADR;TYPE=WORK:;;${vcardEscape(realtor.realtorAddress)};;;;`);
+    if (note) lines.push(`NOTE:${vcardEscape(note)}`);
+    lines.push("END:VCARD");
+    return lines.join("\r\n");
+  }
+  /** 연락처 파일 받기 — 휴대폰에서 열면 '연락처에 추가' 화면이 뜬다. */
+  function saveContact(realtor, note = "") {
+    const blob = new Blob([vcard(realtor, note)], { type: "text/vcard;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `${contactName(realtor).replace(/[\\/:*?"<>|]/g, "")}.vcf`;
+    document.body.append(link);
+    link.click();
+    setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1500);
+  }
+  /** 문자 앱 열기 주소 — 휴대폰 번호(01…)가 있을 때만(유선 번호는 문자를 못 받는다). 보내기는 알파가 직접 누른다. */
+  function smsLink(realtor, body) {
+    const phone = phonesOf(realtor.realtorPhone).find((p) => p.startsWith("01")) || "";
+    return phone ? `sms:${phone.replace(/[^0-9+]/g, "")}${/iPhone|iPad/.test(navigator.userAgent) ? "&" : "?"}body=${encodeURIComponent(body)}` : "";
+  }
+  if (typeof window !== "undefined") window.WDVault = { openVault, openToken, copyText, login, saveSync, watchLogin, kakaoText, splitMemo,
+    contactName, phonesOf, vcard, saveContact, smsLink };
   if (typeof module !== "undefined") module.exports = { openVault, openToken, secretFromPassword };
 })();
