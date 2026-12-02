@@ -217,6 +217,10 @@ class ZoneFlagsTest(unittest.TestCase):
         self.assertEqual(zone_flags("혜화동 성곽마을 주거환경관리사업", "성곽마을 주거환경관리사업", "정비구역", self.NOTES)[0], PRESERVATION_REASON)
         self.assertEqual(zone_flags("서울시 강동구 천호동 신통", "천호6", "신속통합기획", self.NOTES), ("", []))
 
+    def test_done_project(self):
+        from naver_land.recommend_rules import DONE_REASON, zone_flags
+        self.assertEqual(zone_flags("서울시 마포구 상암동 상암2-1 주거환경개선(정비형) 준공", "상암2-1", "주거환경개선(정비형)", [])[0], DONE_REASON)
+
     def test_small_alone_project(self):
         from naver_land.recommend_rules import SMALL_ALONE_REASON, zone_flags
         self.assertEqual(zone_flags("서울시 강동구 길동 동성타운 가로주택정비사업", "동성타운 가로주택정비사업", "가로주택정비사업", [])[0],

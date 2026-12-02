@@ -126,6 +126,9 @@ PRESERVATION_REASON = "아파트를 새로 짓지 않는 사업(주거환경관�
 SMALL_ALONE = re.compile(r"가로주택|소규모재건축|소규모재개발|자율주택")
 SMALL_ALONE_EXCEPT = re.compile(r"모아|관리지역")
 SMALL_ALONE_REASON = "작은 단독 사업(가로주택·소규모재건축, 모아타운 밖) — 사업 규모가 작아 사업성 매력이 낮아"
+# 이미 끝난 사업(2026-12-03: 상암2-1·연희1 '준공' 구역이 추천 후보에 올라옴 — 새 아파트를 받을 길이 없다)
+DONE_STAGE = re.compile(r"준공|이전고시|조합해산|청산")
+DONE_REASON = "이미 끝난 사업(준공·이전고시) — 지금 사도 새 아파트 권리가 없어"
 try:
     ZONE_NOTES: list[dict[str, Any]] = json.loads(ZONE_NOTES_PATH.read_text(encoding="utf-8")).get("메모", [])
 except (OSError, json.JSONDecodeError):
@@ -143,6 +146,8 @@ def zone_flags(text: str, zone_name: str, zone_type: str, notes: list[dict[str, 
     warnings = [note["글"] for note in hits if note.get("처리") == NOTE_WARN]
     if drops:
         return drops[0], warnings
+    if DONE_STAGE.search(text):
+        return DONE_REASON, warnings
     if NO_NEW_HOUSING.search(f"{zone_name} {zone_type}"):
         return PRESERVATION_REASON, warnings
     if SMALL_ALONE.search(f"{zone_name} {zone_type}") and not SMALL_ALONE_EXCEPT.search(text):
