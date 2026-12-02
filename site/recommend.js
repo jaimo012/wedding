@@ -18,7 +18,8 @@
   const $ = (sel) => document.querySelector(sel);
   const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
   const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 저장 공간 없음 */ } };
-  const todayText = () => new Date().toISOString().slice(0, 10);
+  // 한국 시간 기준 날짜(toISOString 은 세계 표준시라 오전 9시 전엔 하루 전으로 나왔다 — 2026-12-03 발견)
+  const todayText = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const review = load(STORE.review, {});
   for (const entry of Object.values(review)) if (LEGACY_STATE[entry.state]) entry.state = LEGACY_STATE[entry.state];
   const notes = load(STORE.notes, {});
@@ -344,7 +345,22 @@
       "감사합니다.",
     ].join("\n");
   }
-  function realtorBox(card) {
+  /** 연락처 메모(2026-12-03 알파): 이 중개사의 어떤 매물로 저장했는지 몇 줄. */
+  function contactNote(card, post) {
+    const h = card.home, b = card.building;
+    const info = addressInfo(card.id, `${card.region} ${card.title.split(" ").pop()}`.replace("서울시", "서울특별시"));
+    return [
+      `[매물] ${card.title} · ${eok(card.price)}${card.verdict ? ` · Chatty ${card.verdict}` : ""}`,
+      `전용 ${h.area}㎡ · ${h.floor}층 · 방${h.rooms ?? "?"}/욕${h.baths ?? "?"}${b.year ? ` · ${b.year}년` : ""}`,
+      `주소: ${info.text}${info.full ? (info.guess ? " (추정)" : "") : " (번지 미공개)"}`,
+      `구역: ${[...new Set([card.zone.name, card.zone.type, card.zone.stage].filter(Boolean))].join(" · ")}`,
+      `입주: ${card.moveIn.when} (세입자 ${card.moveIn.tenant})`,
+      card.line ? `한 줄: ${card.line}` : "",
+      safeUrl(card.link) ? `네이버: ${card.link}` : "",
+      `저장: ${todayText()} 추천 글 ${post.id || post.date}`,
+    ].filter(Boolean).join("\n");
+  }
+  function realtorBox(card, post) {
     const box = el("div", { class: "realtor" }, [el("p", { class: "memo-title", text: "중개사" }),
       el("p", { class: "hint", text: syncReady() ? "불러오는 중…" : "중개사 연락처·문자 초안은 로그인하면 보여" })]);
     if (!syncReady()) return box;
@@ -362,7 +378,7 @@
         realtor.realtorAddress ? el("p", { class: "realtor-line", text: realtor.realtorAddress }) : null,
         el("div", { class: "json-row" }, [
           el("button", { type: "button", class: "btn small ghost", text: "주소록에 추가", onclick: () => {
-            toast(W.CONTACT_TOAST[W.openContact(realtor, `${card.title} ${eok(card.price)} — 네이버 매물 ${card.no}`)]);
+            toast(W.CONTACT_TOAST[W.openContact(realtor, contactNote(card, post))]);
           } }),
           el("button", { type: "button", class: "btn small kakao-copy", text: "문자 초안 복사", onclick: async () => {
             toast(await W.copyText(draft) ? "문자 초안 복사했어 — 문자 앱에 붙여 넣어" : "복사 실패 — 아래 초안을 길게 눌러 복사해");
@@ -429,7 +445,7 @@
         safeUrl(card.roadview) ? el("a", { class: "btn ghost", href: card.roadview, target: "_blank", rel: "noopener", text: "로드뷰" }) : null,
       ]),
       el("div", { class: "json-row" }, [kakaoButton(card), copyJsonButton("이 매물 JSON 복사", () => cardJson(card, post))]),
-      realtorBox(card),
+      realtorBox(card, post),
       el("dl", { class: "facts" }, [
         row("집", `전용 ${h.area}㎡ · 방 ${h.rooms ?? "?"} · 욕실 ${h.baths ?? "?"} · ${h.dir || "향 ?"} · ${h.floor}층 · 엘베 ${elevator}`),
         row("건물", `${b.year || "?"}년 · ${b.structure || "구조 ?"} · ${b.households ?? "?"}세대 · 주차 ${parking} · 지분 ${b.share ?? "?"}㎡`),

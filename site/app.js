@@ -28,7 +28,8 @@
   const $ = (sel) => document.querySelector(sel);
   const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
   const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 저장 공간 없음 — 무시 */ } };
-  const todayText = () => new Date().toISOString().slice(0, 10);
+  // 한국 시간 기준 날짜(toISOString 은 세계 표준시라 오전 9시 전엔 하루 전으로 나왔다 — 2026-12-03 발견)
+  const todayText = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
   const fav = load(STORE.fav, {});
   const notes = load(STORE.notes, {});
@@ -270,6 +271,21 @@
         ]],
       ]);
   }
+  /** 연락처 메모(2026-12-03 알파): 이 중개사의 어떤 매물로 저장했는지 몇 줄. */
+  function contactNote(item) {
+    const d = analysisOf(item) || {};
+    const { text: address, full, guess } = addressOf(item);
+    const zone = [...new Set([item.zoneName, item.zoneType, item.zoneStage].filter(Boolean))].join(" · ");
+    return [
+      `[매물] ${shortRegion(item.region)} ${item.title || item.dong} · ${priceText(item)}`,
+      `전용 ${item.areaSqm ?? "?"}㎡${item.areaPyeong ? `(${item.areaPyeong}평)` : ""} · ${item.floor || "?"}층${d.rooms ? ` · 방${d.rooms}/욕${d.baths ?? "?"}` : ""}${d.builtYear ? ` · ${d.builtYear}년` : ""}`,
+      `주소: ${address}${full ? (guess ? " (추정)" : "") : " (번지 미공개)"}`,
+      zone ? `구역: ${zone}` : "",
+      d.moveIn ? `입주: ${d.moveIn}` : "",
+      safeUrl(item.link) ? `네이버: ${item.link}` : "",
+      `저장: ${todayText()} 후보 보드`,
+    ].filter(Boolean).join("\n");
+  }
   async function copyItemKakao(item) {
     const ok = window.WDVault ? await window.WDVault.copyText(itemKakao(item)) : false;
     toast(ok ? `카톡용으로 복사했어${addressOf(item).full ? "" : " — 번지는 빠졌어"}` : "복사 실패 — 다시 눌러 줘");
@@ -287,7 +303,7 @@
       // 연락처 저장(2026-12-03 알파): '대표이름 중개사 (중개소명)' + 전화 + 주소를 휴대폰 연락처로
       p.realtorPhone ? el("div", { class: "json-row" }, el("button", { type: "button", class: "addr-copy contact-save", text: "주소록에 추가",
         onclick: () => {
-          const kind = window.WDVault.openContact(p, `${shortRegion(item.region)} ${item.title || item.dong} ${priceText(item)} — 네이버 매물 ${item.id.split(":")[1]}`);
+          const kind = window.WDVault.openContact(p, contactNote(item));
           toast(window.WDVault.CONTACT_TOAST[kind]);
         } })) : null,
       p.description ? el("div", { class: "desc", text: p.description }) : null].filter(Boolean) : [el("p", { class: "hint", text: "이 매물은 잠긴 중개사 정보가 없어." })];
