@@ -69,6 +69,24 @@ def write_private_shards(shards: dict[str, dict[str, str]]) -> None:
         (folder / f"{name}.json").write_text(json.dumps(items, separators=(",", ":")), encoding="utf-8")
 
 
+LOGIN_SOURCE = PROJECT_ROOT / "notes" / "board_login.json"
+LOGIN_KEYS = ("v", "salt", "iter", "token")
+
+
+def write_login() -> None:
+    """비밀번호 로그인용 잠긴 값(set_board_password.py 가 만든 것)을 site/login.json 으로 싣는다.
+
+    없으면 login.json 을 지운다 — 화면은 예전처럼 비밀 문구를 직접 받는다. 비밀번호 자체는 어디에도 없다.
+    """
+    target = SITE_DIR / "login.json"
+    login = load_json(LOGIN_SOURCE)
+    if not all(login.get(key) for key in LOGIN_KEYS):
+        target.unlink(missing_ok=True)
+        return
+    SITE_DIR.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({key: login[key] for key in LOGIN_KEYS}, ensure_ascii=False), encoding="utf-8")
+
+
 def feedback_secret() -> str:
     """피드백 시트 비밀 문구(.env FEEDBACK_SECRET). 없으면 빈 글 — 그러면 매물 주소를 아예 안 싣는다."""
     from funnel import _secret
@@ -442,6 +460,7 @@ def main() -> int:
             item["detail"]["headline"] = mask_contacts(item["detail"]["headline"])
         item["feature"] = mask_contacts(item.get("feature", ""))
     write_private_shards(shards)
+    write_login()
     data = {
         "vault": build_vault(addresses, secret, sealer),
         "privateShards": bool(shards),

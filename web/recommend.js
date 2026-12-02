@@ -68,7 +68,7 @@
   function queueSync(id) {
     if (!sync.pending.includes(id)) sync.pending.push(id);
     save(STORE.sync, sync);
-    setState(syncReady() ? "저장 대기…" : "이 휴대폰에 저장됨 — 시트 연결하면 Chatty 가 봐");
+    setState(syncReady() ? "저장 대기…" : "이 휴대폰에 저장됨 — 로그인하면 Chatty 가 봐");
     if (!syncReady()) return;
     clearTimeout(queueSync.timer);
     queueSync.timer = setTimeout(flushSync, 1000);
@@ -91,28 +91,27 @@
       const { rows } = await callSheet({ action: "list" });
       others = {};
       for (const row of rows || []) if (row.who !== sync.who) (others[row.id] = others[row.id] || []).push(row);
-      setState(`시트 연결됨 · ${sync.who}`);
+      setState(`로그인됨 · ${sync.who}`);
       route();
     } catch {
-      setState("시트 연결 실패 — 비밀 문구 확인");
+      setState("시트 연결 실패 — 다시 로그인해 줘");
     }
   }
   async function setupSync() {
-    const who = prompt("이 휴대폰을 쓰는 사람 이름 (예: 알파, 유진)", sync.who || "");
-    if (who === null) return;
-    const secret = prompt("비밀 문구 (Chatty 가 알려 준 것)", "");
-    if (secret === null) return;
-    Object.assign(sync, { who: who.trim().slice(0, 20), secret: secret.trim() });
+    // 비밀번호 로그인(2026-12-02 알파) — 비밀번호로 비밀 문구를 풀고, 시트가 받아 주는지 확인한다(vault.js)
+    const answer = window.WDVault ? await window.WDVault.login(sync.who || "", FEEDBACK_URL) : null;
+    if (!answer) return;
+    Object.assign(sync, answer);
     save(STORE.sync, sync);
     try {
       await callSheet({ action: "list" });
-      toast(`연결됐어 — ${sync.who} 이름으로 저장할게`);
+      toast(`로그인했어 — ${sync.who} 이름으로 저장할게`);
       await unlockAddresses();
       await flushSync();
       await loadOthers();
     } catch {
-      toast("연결 실패 — 비밀 문구를 다시 확인해");
-      setState("시트 연결 실패");
+      toast("로그인 실패 — 비밀번호를 다시 확인해");
+      setState("로그인 실패");
     }
   }
   function setState(text) { $("#syncState").textContent = text; }
@@ -205,7 +204,7 @@
     const full = addresses[id];
     const text = full || fallback;
     return el("div", { class: "addr" }, [
-      el("span", { class: "addr-text", text: full ? text : `${fallback} (번지는 시트 연결하면 보여)` }),
+      el("span", { class: "addr-text", text: full ? text : `${fallback} (번지는 로그인하면 보여)` }),
       el("button", { type: "button", class: "btn small ghost", text: "주소 복사", onclick: async () => {
         const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
         toast(ok ? `'${text}' 복사했어 — 재개발닷컴 검색창에 붙여 넣어` : `복사 실패 — 직접 길게 눌러 복사해`);
@@ -262,7 +261,7 @@
     return el("button", { type: "button", class: "btn small ghost json-copy", text: label, onclick: async () => {
       const text = JSON.stringify(build(), null, 2);
       const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
-      toast(ok ? `JSON 복사했어 (${Math.round(text.length / 1000)}천 자)${syncReady() ? "" : " — 시트 연결 전이라 번지·다른 사람 판단은 빠짐"}` : "복사 실패 — 다시 눌러 줘");
+      toast(ok ? `JSON 복사했어 (${Math.round(text.length / 1000)}천 자)${syncReady() ? "" : " — 로그인 전이라 번지·다른 사람 판단은 빠짐"}` : "복사 실패 — 다시 눌러 줘");
     } });
   }
 
@@ -393,7 +392,7 @@
 
   async function start() {
     $("#syncSetup").addEventListener("click", setupSync);
-    if (syncReady()) setState(`시트 연결 중 · ${sync.who}`);
+    if (syncReady()) setState(`로그인됨 · ${sync.who}`);
     window.addEventListener("hashchange", route);
     try {
       const response = await fetch("recommend.json", { cache: "no-cache" });

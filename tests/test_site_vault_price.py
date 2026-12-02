@@ -70,3 +70,34 @@ class AssignTiersTest(unittest.TestCase):
         with patch("naver_land.recommend_rules.load_rules", side_effect=FileNotFoundError("없음")):
             assign_tiers(items)
         self.assertNotIn("tier", items[0])
+
+
+class LoginWrapTest(unittest.TestCase):
+    """비밀번호 로그인(2026-12-02 알파): 비밀 문구를 비밀번호로 잠근다."""
+
+    def test_roundtrip_wrong_password_and_short(self):
+        from naver_land.site_vault import unwrap_login, wrap_login
+        login = wrap_login("시트비밀문구123", "좋은비밀번호2027", salt=b"0" * 16)
+        self.assertNotIn("시트비밀문구", str(login))
+        self.assertEqual(unwrap_login(login, "좋은비밀번호2027"), "시트비밀문구123")
+        with self.assertRaises(ValueError):
+            unwrap_login(login, "틀린비밀번호2027")
+        with self.assertRaises(ValueError):
+            wrap_login("시트비밀문구123", "짧음")
+
+    def test_publish_writes_only_public_keys(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        import publish_site
+        with tempfile.TemporaryDirectory() as folder:
+            source, site = Path(folder) / "board_login.json", Path(folder) / "site"
+            source.write_text(json.dumps({"v": 1, "salt": "c2FsdA==", "iter": 600000, "token": "dG9r", "set_at": "x"}), encoding="utf-8")
+            with patch.object(publish_site, "LOGIN_SOURCE", source), patch.object(publish_site, "SITE_DIR", site):
+                publish_site.write_login()
+                self.assertEqual(set(json.loads((site / "login.json").read_text(encoding="utf-8"))), {"v", "salt", "iter", "token"})
+                source.unlink()
+                publish_site.write_login()
+                self.assertFalse((site / "login.json").exists())

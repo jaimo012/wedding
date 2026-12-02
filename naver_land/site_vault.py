@@ -81,3 +81,28 @@ def full_address(region: str, lot: str) -> str:
     """'서울시 관악구' + '봉천동 635-124' → '서울특별시 관악구 봉천동 635-124'(재개발닷컴 검색에 그대로 붙인다)."""
     region = str(region or "").replace("서울시", "서울특별시", 1)
     return f"{region} {lot}".strip() if lot else ""
+
+
+# ---------- 비밀번호 로그인(2026-12-02 알파: '시트 연결'에 긴 비밀 문구를 매번 붙이기 불편) ----------
+# 알파가 정한 비밀번호로 FEEDBACK_SECRET 을 한 번 더 잠가 사이트(login.json)에 싣는다.
+# 브라우저는 비밀번호로 이걸 풀어 비밀 문구를 얻고, 그다음은 예전과 같다(시트·잠긴 칸).
+# 비밀번호는 어디에도 저장하지 않는다. 잠긴 값은 공개라 짧은 비밀번호는 오프라인 대입에 약하다 → 반복 횟수를 크게.
+LOGIN_ITERATIONS = 600_000
+LOGIN_MIN_LENGTH = 8
+
+
+def wrap_login(secret: str, password: str, salt: bytes | None = None) -> dict[str, Any]:
+    """비밀 문구를 비밀번호로 잠근 login.json 내용 {v, salt, iter, token}. 비밀번호가 짧으면 ValueError."""
+    if not secret:
+        raise ValueError("비밀 문구(FEEDBACK_SECRET)가 비어 있다")
+    if len(password or "") < LOGIN_MIN_LENGTH:
+        raise ValueError(f"비밀번호는 {LOGIN_MIN_LENGTH}자 이상")
+    salt = salt or os.urandom(16)
+    key = derive_key(password, salt, LOGIN_ITERATIONS)
+    return {"v": 1, "salt": base64.b64encode(salt).decode("ascii"), "iter": LOGIN_ITERATIONS, "token": seal(secret, key)}
+
+
+def unwrap_login(login: dict[str, Any], password: str) -> str:
+    """wrap_login 의 반대(확인용). 비밀번호가 틀리면 ValueError."""
+    key = derive_key(password, base64.b64decode(login["salt"]), int(login["iter"]))
+    return open_sealed(login["token"], key)

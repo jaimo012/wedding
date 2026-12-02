@@ -207,10 +207,10 @@
     };
     const text = JSON.stringify(payload, null, 2);
     const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
-    toast(ok ? `JSON 복사했어 (${Math.round(text.length / 1000)}천 자)${syncReady() ? "" : " — 시트 연결 전이라 번지·중개사·다른 사람 판단은 빠짐"}` : "복사 실패 — 다시 눌러 줘");
+    toast(ok ? `JSON 복사했어 (${Math.round(text.length / 1000)}천 자)${syncReady() ? "" : " — 로그인 전이라 번지·중개사·다른 사람 판단은 빠짐"}` : "복사 실패 — 다시 눌러 줘");
   }
   function privateSection(item) {
-    const box = section("중개사·설명", el("p", { class: "hint", text: syncReady() ? "불러오는 중…" : "중개사 연락처와 설명 글은 '시트 연결'한 기기에서만 보여." }));
+    const box = section("중개사·설명", el("p", { class: "hint", text: syncReady() ? "불러오는 중…" : "중개사 연락처와 설명 글은 로그인한 기기에서만 보여." }));
     if (!syncReady()) return box;
     privateOf(item).then((p) => {
       const parts = p ? [kv([
@@ -227,7 +227,7 @@
     const { text, full } = addressOf(item);
     if (!text) return null;
     return el("div", { class: "addr" },
-      el("span", { class: "addr-text", text: full ? text : `${text} (번지는 시트 연결하면 보여)` }),
+      el("span", { class: "addr-text", text: full ? text : `${text} (번지는 로그인하면 보여)` }),
       el("button", { type: "button", class: "addr-copy", text: "주소 복사", onclick: async (event) => {
         event.stopPropagation();
         const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
@@ -594,32 +594,31 @@
       const { rows } = await callSheet({ action: "list" });
       others = {};
       for (const row of rows || []) if (row.who !== sync.who) (others[row.id] = others[row.id] || []).push(row);
-      $("#syncState").textContent = `시트 연결됨 · ${sync.who}`;
+      $("#syncState").textContent = `로그인됨 · ${sync.who}`;
       refresh();
     } catch (error) {
-      $("#syncState").textContent = "시트 연결 실패 — 비밀 문구를 확인해";
+      $("#syncState").textContent = "시트 연결 실패 — 다시 로그인해 줘";
     }
   }
   async function setupSync() {
     if (!FEEDBACK_URL) { toast("시트 주소가 아직 없어 — Chatty 가 배포하면 켜져"); return; }
-    const who = prompt("이 브라우저를 쓰는 사람 이름 (예: 알파, 유진)", sync.who || "");
-    if (who === null) return;
-    const secret = prompt("비밀 문구 (Chatty 가 알려 준 것)", "");
-    if (secret === null) return;
-    Object.assign(sync, { who: who.trim().slice(0, 20), secret: secret.trim() });
+    // 비밀번호 로그인(2026-12-02 알파) — 비밀번호로 비밀 문구를 풀고, 시트가 받아 주는지 확인한다(vault.js)
+    const answer = window.WDVault ? await window.WDVault.login(sync.who || "", FEEDBACK_URL) : null;
+    if (!answer) return;
+    Object.assign(sync, answer);
     // 지금까지 이 브라우저에 남긴 판단·의견을 한 번에 올린다
     sync.pending = [...new Set([...sync.pending, ...Object.keys(review), ...Object.keys(notes)])];
     save(STORE.sync, sync);
     try {
       await callSheet({ action: "list" });
-      toast(`시트 연결됐어 — ${sync.who} 이름으로 저장할게`);
+      toast(`로그인했어 — ${sync.who} 이름으로 시트에 저장할게`);
       await flushSync();
       await loadOthers();
       await unlockAddresses();
       refresh();
     } catch (error) {
-      toast("연결 실패 — 비밀 문구를 다시 확인해");
-      $("#syncState").textContent = "시트 연결 실패";
+      toast("로그인 실패 — 비밀번호를 다시 확인해");
+      $("#syncState").textContent = "로그인 실패";
     }
   }
   function othersLine(item) {
@@ -883,7 +882,7 @@
         d.drops?.length ? el("div", { class: "note warn-note", text: `탈락: ${d.drops.join(" · ")}` }) : null,
         d.checks?.length ? el("div", { class: "note", text: `확인할 것: ${d.checks.join(" · ")}` }) : null,
         kv([
-          ["주소", addressOf(item).full ? addressRow(item) : "시트 연결하면 보여(번지 비공개 매물은 중개사 문의)"], ["준공", d.builtYear ? `${d.builtYear}년 (${new Date().getFullYear() - d.builtYear}년차)` : ""],
+          ["주소", addressOf(item).full ? addressRow(item) : "로그인하면 보여(번지 비공개 매물은 중개사 문의)"], ["준공", d.builtYear ? `${d.builtYear}년 (${new Date().getFullYear() - d.builtYear}년차)` : ""],
           ["구조·용도", [d.structure, d.purpose].filter(Boolean).join(" · ")], ["세대·층수", [d.households ? `${d.households}세대` : "", d.floors ? `지상 ${d.floors}층` : ""].filter(Boolean).join(" · ")],
           ["엘리베이터", d.elevators === undefined ? "" : d.elevators ? `${d.elevators}대` : "없음"],
           ["주차", [d.parkingCount !== undefined ? `${d.parkingCount}대` : "", d.parking === "N" ? "주차 불가" : d.parking === "Y" ? "주차 가능" : ""].filter(Boolean).join(" · ")],
@@ -1006,7 +1005,7 @@
     const box = el("div", { class: "media-box" });
     const wrap = section("자료(비공개)", box);
     if (!syncReady()) {
-      box.append(el("p", { class: "hint", text: "로드뷰·재개발닷컴 화면·법원 문서 원문·임차인 실명은 '시트 연결'한 브라우저에서만 보여(필터 → 시트 연결)." }));
+      box.append(el("p", { class: "hint", text: "로드뷰·재개발닷컴 화면·법원 문서 원문·임차인 실명은 로그인한 브라우저에서만 보여(맨 위 '로그인')." }));
       return wrap;
     }
     const draw = (files) => {
@@ -1335,7 +1334,7 @@
     renderStats();
     refresh();
     importFromHash();
-    $("#syncState").textContent = !FEEDBACK_URL ? "" : syncReady() ? `시트 연결 중 · ${sync.who}` : "시트 미연결";
+    $("#syncState").textContent = !FEEDBACK_URL ? "" : syncReady() ? `로그인됨 · ${sync.who}` : "로그인 전";
     if (syncReady()) { flushSync(); loadOthers(); }
   }
   start();

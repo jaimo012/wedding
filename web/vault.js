@@ -115,6 +115,101 @@
       return ok;
     }
   }
-  if (typeof window !== "undefined") window.WDVault = { openVault, openToken, copyText };
-  if (typeof module !== "undefined") module.exports = { openVault, openToken };
+  /* ---------- 비밀번호 로그인(2026-12-02 알파) ----------
+     login.json = 비밀 문구를 알파가 정한 비밀번호로 잠근 값(publish_site.write_login). 비밀번호로 풀면 비밀 문구가 나온다. */
+  let loginMeta;
+  async function loadLogin() {
+    if (loginMeta === undefined) {
+      try {
+        const response = await fetch(`login.json?ts=${Date.now()}`, { cache: "no-store" });
+        loginMeta = response.ok ? await response.json() : null;
+      } catch { loginMeta = null; }
+    }
+    return loginMeta;
+  }
+  /** 비밀번호 → 비밀 문구. 로그인 파일이 없거나 비밀번호가 틀리면 null. */
+  async function secretFromPassword(password) {
+    const meta = await loadLogin();
+    return meta ? openToken(meta, password, meta.token) : null;
+  }
+  const LOGIN_STYLE = `
+    .wd-login { border: 1px solid var(--line, #e3e6ee); border-radius: 16px; padding: 20px; width: min(360px, 92vw);
+      background: var(--card, #fff); color: var(--ink, #161a24); }
+    .wd-login::backdrop { background: rgba(10, 14, 25, .45); }
+    .wd-login h2 { margin: 0 0 4px; font-size: 18px; }
+    .wd-login p { margin: 0 0 14px; font-size: 13px; color: var(--mute, #687085); }
+    .wd-login label { display: grid; gap: 4px; font-size: 13px; font-weight: 700; margin-bottom: 10px; }
+    .wd-login input { font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line, #e3e6ee);
+      background: var(--bg, #f5f6fa); color: inherit; }
+    .wd-login .err { color: var(--bad, #e5484d); font-weight: 700; min-height: 1em; margin: 0 0 10px; }
+    .wd-login .row { display: flex; gap: 8px; justify-content: flex-end; }
+    .wd-login button { font: inherit; font-weight: 700; padding: 9px 16px; border-radius: 10px; cursor: pointer;
+      border: 1px solid var(--accent, #4f6bff); background: var(--accent, #4f6bff); color: #fff; }
+    .wd-login button.ghost { background: transparent; color: inherit; border-color: var(--line, #e3e6ee); }`;
+  /** 로그인 창. {who, password} 또는 null(취소). error 가 있으면 빨간 글로 보여 준다. */
+  function askLogin(defaultWho = "", error = "") {
+    if (!document.getElementById("wd-login-style")) {
+      const style = document.createElement("style");
+      style.id = "wd-login-style";
+      style.textContent = LOGIN_STYLE;
+      document.head.append(style);
+    }
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "wd-login";
+      // 이름은 username 칸이라 브라우저 비밀번호 저장(자동 채우기)이 된다
+      dialog.innerHTML = `
+        <form method="dialog">
+          <h2>로그인</h2>
+          <p>한 번 로그인하면 이 브라우저에 남아. 판단·의견이 시트에 저장되고 번지·중개사가 보여.</p>
+          <label>이름<input name="who" autocomplete="username" list="wd-login-names" required maxlength="20"></label>
+          <datalist id="wd-login-names"><option value="알파"></option><option value="유진"></option></datalist>
+          <label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
+          <p class="err"></p>
+          <div class="row"><button type="button" class="ghost" value="cancel">취소</button><button type="submit" value="ok">로그인</button></div>
+        </form>`;
+      const form = dialog.querySelector("form");
+      form.who.value = defaultWho;
+      dialog.querySelector(".err").textContent = error;
+      const finish = (value) => { dialog.close(); dialog.remove(); resolve(value); };
+      dialog.querySelector("button.ghost").addEventListener("click", () => finish(null));
+      dialog.addEventListener("cancel", (event) => { event.preventDefault(); finish(null); });
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        finish({ who: form.who.value.trim().slice(0, 20), password: form.password.value });
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+      (defaultWho ? form.password : form.who).focus();
+    });
+  }
+  /** 시트(구글 스크립트)가 이 비밀 문구를 받아 주는지. true / false(틀림) / null(인터넷·시트 오류). */
+  async function sheetAccepts(feedbackUrl, secret) {
+    try {
+      const response = await fetch(feedbackUrl, { method: "POST", body: JSON.stringify({ secret, action: "list" }) });
+      const result = await response.json();
+      return Boolean(result.ok);
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * 로그인 창 → 비밀 문구. 비밀번호가 틀리면 창을 다시 띄운다.
+   * 예전 긴 비밀 문구를 그대로 넣어도 받는다(시트가 받아 주면 통과).
+   * 반환: {who, secret} 또는 null(취소).
+   */
+  async function login(defaultWho, feedbackUrl) {
+    let error = "";
+    for (;;) {
+      const answer = await askLogin(defaultWho, error);
+      if (!answer || !answer.who || !answer.password) return null;
+      defaultWho = answer.who;
+      const secret = (await secretFromPassword(answer.password)) || answer.password;
+      const accepted = await sheetAccepts(feedbackUrl, secret);
+      if (accepted) return { who: answer.who, secret };
+      error = accepted === null ? "시트에 연결이 안 돼 — 인터넷을 확인하고 다시 눌러 줘" : "비밀번호가 틀렸어 — 다시 넣어 줘";
+    }
+  }
+  if (typeof window !== "undefined") window.WDVault = { openVault, openToken, copyText, login };
+  if (typeof module !== "undefined") module.exports = { openVault, openToken, secretFromPassword };
 })();
