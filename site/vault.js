@@ -210,6 +210,25 @@
       error = accepted === null ? "시트에 연결이 안 돼 — 인터넷을 확인하고 다시 눌러 줘" : "비밀번호가 틀렸어 — 다시 넣어 줘";
     }
   }
-  if (typeof window !== "undefined") window.WDVault = { openVault, openToken, copyText, login };
+  /* ---------- 로그인 상태 저장(보드·게시판 같이 씀, 2026-12-02 알파: "로그인 유지시켜줘") ----------
+     로그인 전에 열어 둔 다른 탭이 '로그인 안 됨' 상태로 저장해 로그인을 지우던 문제를 막는다:
+     저장할 때마다 저장본과 합치고, 다른 탭에서 로그인하면 이 탭도 새로 불러온다. */
+  const SYNC_KEY = "wd.sync.v1";
+  const readSync = () => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch { return {}; } };
+  /** sync = {who, secret, pending}. sent = 방금 시트에 보낸 매물ID(대기 목록에서 뺀다). */
+  function saveSync(sync, sent = []) {
+    const stored = readSync();
+    if (!sync.secret && stored.secret) Object.assign(sync, { who: stored.who, secret: stored.secret });
+    sync.pending = [...new Set([...(stored.pending || []), ...(sync.pending || [])])].filter((id) => !sent.includes(id));
+    try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch { /* 저장 공간 없음 */ }
+  }
+  function watchLogin(sync) {
+    window.addEventListener("storage", (event) => {
+      if (event.key !== SYNC_KEY) return;
+      const next = readSync();
+      if (next.secret && next.secret !== sync.secret) location.reload();
+    });
+  }
+  if (typeof window !== "undefined") window.WDVault = { openVault, openToken, copyText, login, saveSync, watchLogin };
   if (typeof module !== "undefined") module.exports = { openVault, openToken, secretFromPassword };
 })();

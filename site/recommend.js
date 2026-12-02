@@ -54,6 +54,8 @@
 
   /* ---------- 구글 시트(후보 보드와 같은 웹 앱) ---------- */
   const syncReady = () => Boolean(sync.who && sync.secret);
+  // 저장본과 합쳐 저장(다른 탭의 로그인을 안 지움) — vault.js
+  const saveSync = (sent = []) => (window.WDVault ? window.WDVault.saveSync(sync, sent) : save(STORE.sync, sync));
   async function callSheet(body) {
     const response = await fetch(FEEDBACK_URL, { method: "POST", body: JSON.stringify({ secret: sync.secret, ...body }) });
     const result = await response.json();
@@ -67,7 +69,7 @@
   }
   function queueSync(id) {
     if (!sync.pending.includes(id)) sync.pending.push(id);
-    save(STORE.sync, sync);
+    saveSync();
     setState(syncReady() ? "저장 대기…" : "이 휴대폰에 저장됨 — 로그인하면 Chatty 가 봐");
     if (!syncReady()) return;
     clearTimeout(queueSync.timer);
@@ -78,8 +80,7 @@
     const ids = [...sync.pending];
     try {
       await callSheet({ action: "save", who: sync.who, rows: ids.map(feedbackRow) });
-      sync.pending = sync.pending.filter((id) => !ids.includes(id));
-      save(STORE.sync, sync);
+      saveSync(ids);
       setState(`시트 저장됨 · ${sync.who}`);
     } catch {
       setState("시트 저장 실패 — 다음에 다시 보낼게");
@@ -102,13 +103,12 @@
     const answer = window.WDVault ? await window.WDVault.login(sync.who || "", FEEDBACK_URL) : null;
     if (!answer) return;
     Object.assign(sync, answer);
-    save(STORE.sync, sync);
+    saveSync();
     try {
       await callSheet({ action: "list" });
-      toast(`로그인했어 — ${sync.who} 이름으로 저장할게`);
-      await unlockAddresses();
       await flushSync();
-      await loadOthers();
+      // 새로 불러와야 번지·다른 사람 판단이 글 전체에 다 풀린다(2026-12-02 알파: 로그인해도 주소 복사가 막힘)
+      location.reload();
     } catch {
       toast("로그인 실패 — 비밀번호를 다시 확인해");
       setState("로그인 실패");
@@ -392,6 +392,7 @@
 
   async function start() {
     $("#syncSetup").addEventListener("click", setupSync);
+    window.WDVault?.watchLogin(sync); // 다른 탭(후보 보드)에서 로그인하면 이 탭도 새로 불러온다
     if (syncReady()) setState(`로그인됨 · ${sync.who}`);
     window.addEventListener("hashchange", route);
     try {
