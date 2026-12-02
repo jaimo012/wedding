@@ -30,6 +30,8 @@ VILLA = PROJECT_ROOT / "data" / "villa"
 REPORT_DIR = PROJECT_ROOT / "reports"
 
 log = logging.getLogger("recommend")
+UNCONFIRMED_CAUTION = ("구역 미확인 — 같은 동에 신통 후보지가 있을 뿐 이 집이 구역 안인지는 아직 몰라. "
+                       "'주소 복사'로 재개발닷컴에서 확인해 줘(안/밖을 피드백 의견에 남기면 반영할게).")
 
 
 def _json(path: Path) -> dict[str, Any]:
@@ -128,7 +130,8 @@ def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
 
 
 def pick(rules: dict[str, Any], today: date, quotas: dict[int, int],
-         skip_decided: bool = False, only: set[str] | None = None) -> tuple[list[dict[str, Any]], Counter]:
+         skip_decided: bool = False, only: set[str] | None = None,
+         allow_unconfirmed: bool = False) -> tuple[list[dict[str, Any]], Counter]:
     """후보 파일에서 추천 카드를 뽑는다 → (군마다 quotas 개수만큼, 군 순서·점수 순 카드, 뺀 이유별 개수)."""
     from funnel import latest_decisions, user_dropped_ids, villa_zone
     from naver_land.landuse import pnu_of, signals
@@ -159,13 +162,16 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int],
         if skip_decided and decisions.get(f"v:{no}"):
             counts["이미 판단한 매물(검토·보류)"] += 1
             continue
-        if villa_zone(no, row, jaegebal, found) != "안":
+        unconfirmed = villa_zone(no, row, jaegebal, found) != "안"
+        if unconfirmed and not (allow_unconfirmed and (jaegebal.get(no) or {}).get("판정") != "밖"):
             counts["구역 '안' 아님(확인 대기 포함)"] += 1
             continue
         if detail.get("상세판정") not in ("통과", "확인"):
             counts["상세 탈락·미수집"] += 1
             continue
         card = build_card(row, detail, jaegebal.get(no) or {}, found, roadview.get(no) or {}, decisions.get(f"v:{no}", ""), rules, today, tier_points, zone_medians)
+        if unconfirmed:  # --unconfirmed: 구역이 아직 확인 안 된 매물(재개발닷컴 확인 부탁용 글)
+            card["경고"] = [UNCONFIRMED_CAUTION] + card["경고"]
         reason = drop_reason(card, rules)
         if reason:
             counts[reason] += 1
@@ -192,7 +198,7 @@ def one_per_zone(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
     best: dict[str, dict[str, Any]] = {}
     out = []
     for card in cards:
-        key = card["구역"]["이름"] or f"{card['row'].get('동')} (구역 이름 없음)"
+        key = card["구역"]["이름"] or f"이름 없음:{card['row'].get('매물번호')}"  # 구역 이름이 없으면 묶지 않는다(같은 구역인지 모름)
         if key in best:
             best[key]["같은구역"].append(card)
             continue
@@ -212,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--new-post", action="store_true", help="같은 날이라도 새 글로(2026-12-02-2 …)")
     parser.add_argument("--skip-decided", action="store_true", help="알파가 이미 판단(검토·보류)한 매물은 빼고 새 후보만")
     parser.add_argument("--title", default=None)
+    parser.add_argument("--unconfirmed", action="store_true", help="--only 와 함께: 구역 미확인 매물도 글에 넣는다(확인 부탁용)")
     parser.add_argument("--only", default=None, help="이 매물번호들만(쉼표) — Chatty 가 조사 뒤 고른 목록으로 글을 낼 때")
     args = parser.parse_args(argv)
     today = date.today()
@@ -223,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     only = set(args.only.split(",")) if args.only else None
     if only:
         quotas = {1: 99, 2: 99, 3: 99, 4: 99}
-    cards, counts = pick(rules, today, quotas, args.skip_decided, only)
+    cards, counts = pick(rules, today, quotas, args.skip_decided, only, args.unconfirmed)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     out = REPORT_DIR / f"recommend_{today.isoformat()}.md"
     out.write_text(render_report(cards, counts, rules, today), encoding="utf-8")
