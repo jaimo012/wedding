@@ -361,9 +361,8 @@
           el("a", { href: `tel:${phone.replace(/[^0-9+]/g, "")}`, text: phone })]).filter(Boolean)),
         realtor.realtorAddress ? el("p", { class: "realtor-line", text: realtor.realtorAddress }) : null,
         el("div", { class: "json-row" }, [
-          el("button", { type: "button", class: "btn small ghost", text: "연락처 저장", onclick: () => {
-            W.saveContact(realtor, `${card.title} ${eok(card.price)} — 네이버 매물 ${card.no}`);
-            toast("연락처 파일을 받았어 — 열면 연락처에 추가돼");
+          el("button", { type: "button", class: "btn small ghost", text: "주소록에 추가", onclick: () => {
+            toast(W.CONTACT_TOAST[W.openContact(realtor, `${card.title} ${eok(card.price)} — 네이버 매물 ${card.no}`)]);
           } }),
           el("button", { type: "button", class: "btn small kakao-copy", text: "문자 초안 복사", onclick: async () => {
             toast(await W.copyText(draft) ? "문자 초안 복사했어 — 문자 앱에 붙여 넣어" : "복사 실패 — 아래 초안을 길게 눌러 복사해");
