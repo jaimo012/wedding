@@ -204,7 +204,7 @@
     const full = addresses[id];
     const text = full || fallback;
     return el("div", { class: "addr" }, [
-      el("span", { class: "addr-text", text: full ? text : `${fallback} (번지는 로그인하면 보여)` }),
+      el("span", { class: "addr-text", text: full ? text : `${fallback} (${syncReady() ? "중개사가 번지를 안 올린 매물 — 중개사 문의" : "번지는 로그인하면 보여"})` }),
       el("button", { type: "button", class: "btn small ghost", text: "주소 복사", onclick: async () => {
         const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
         toast(ok ? `'${text}' 복사했어 — 재개발닷컴 검색창에 붙여 넣어` : `복사 실패 — 직접 길게 눌러 복사해`);

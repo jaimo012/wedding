@@ -49,11 +49,11 @@
   const STATES = ["볼 만한 것", "구역 확인 대기", "같은 동만", "분석 전", "빠진 것"];
   const DEFAULT_STATES = ["볼 만한 것", "구역 확인 대기"]; // 알파 A안: 1군은 확정 '안'이 적어서 확인 대기도 기본으로 보인다
   const STATE_HELP = {
-    "볼 만한 것": "구역 안·경계 + 상세 분석 통과·확인",
-    "구역 확인 대기": "재개발닷컴 확인이 필요하거나 제한 고시만 있는 것 — 구역 안인지 아직 몰라",
+    "볼 만한 것": "구역 안 + 상세 분석 통과·확인",
+    "구역 확인 대기": "구역 경계에 걸쳤거나, 재개발닷컴 확인이 필요하거나, 제한 고시만 있는 것 — 구역 안인지 아직 몰라",
     "같은 동만": "같은 동에 초기 구역이 있을 뿐, 매물이 구역 안이라는 뜻은 아니야",
     "분석 전": "상세 분석(엘베·연식·입주·세입자)이 아직 안 된 것",
-    "빠진 것": "구역 밖 · 상세 분석 탈락 · 1차 탈락 · 내가 제외한 것",
+    "빠진 것": "구역 밖 · 철회·보존형 사업 구역 · 상세 분석 탈락 · 1차 탈락 · 내가 제외한 것",
   };
   const TIER_NAMES = { 1: "서울 강동·광진·동대문·동작·서초·성동·송파·용산·강남", 2: "그 밖 서울 + 평촌역·연신내역 인근",
     3: "서울 은평·노원·성북·관악·중랑", 4: "경기" };
@@ -119,9 +119,10 @@
   // 상세 분석: 매매 = 네이버 상세(엘베·연식·입주·세입자·대출 막힘), 경매 = 문서 분석(준비 중 — item.analysis).
   const analysisOf = (item) => (item.kind === "villa" ? item.detail : item.analysis) || null;
   const detailStatusOf = (item) => analysisOf(item)?.status || "분석 전";
-  /** 빠진 이유(없으면 ""). 내가 제외 > 구역 밖 > 상세 분석 탈락 > 1차 탈락 순으로 하나만. */
+  /** 빠진 이유(없으면 ""). 내가 제외 > 구역 제외(철회·보존형) > 구역 밖 > 상세 분석 탈락 > 1차 탈락 순으로 하나만. */
   function outReason(item) {
     if (decisionOf(item) === DROP) return "내가 제외";
+    if (item.outReason) return item.outReason; // 구역 철회·보존형 사업(config/zone_notes.json, recommend_rules.zone_flags)
     if (item.zone === "밖") return "구역 밖";
     if (detailStatusOf(item) === "탈락") {
       const first = (analysisOf(item)?.drops || [])[0];
@@ -130,11 +131,17 @@
     if (item.verdict === "탈락") return item.reason ? `1차 탈락 — ${item.reason}` : "1차 탈락";
     return "";
   }
+  /** 구역 경고(2026-12-02 알파 기준 ①④⑤): 경계 매물 + 지주택·신탁 시행자 지정 등 구역 메모. */
+  function zoneNotes(item) {
+    const lines = [...(item.zoneWarnings || [])];
+    if (item.zone === "경계") lines.unshift("구역 경계에 걸친 매물 — 재개발닷컴에서 구역 안인지 확인(경계 5건이 모두 밖이었어)");
+    return lines;
+  }
   /** 상태 한 줄의 칸 하나. 빠진 것 > 분석 전 > 구역 판정 순으로 정한다(한 매물은 한 칸에만). */
   function stateOf(item) {
     if (outReason(item)) return "빠진 것";
     if (detailStatusOf(item) === "분석 전") return "분석 전";
-    if (item.zone === "안" || item.zone === "경계") return "볼 만한 것";
+    if (item.zone === "안") return "볼 만한 것";  // '경계'는 확인 대기로(2026-12-02 알파: 경계 5건이 다 구역 밖이었다)
     if (item.zone === "초기구역 같은 동") return "같은 동만";
     return "구역 확인 대기"; // 재개발닷컴 확인·구역 미정
   }
@@ -223,11 +230,17 @@
     });
     return box;
   }
+  /** 번지가 안 보이는 이유(2026-12-02 알파: 로그인했는데도 '로그인하면 보여'가 떠서 헷갈림). */
+  function lotNote(item) {
+    if (!syncReady()) return "번지는 로그인하면 보여";
+    if (item.kind === "villa" && !item.detail) return "상세 분석 전이라 번지를 아직 못 가져왔어";
+    return "중개사가 번지를 안 올린 매물 — 중개사 문의";
+  }
   function addressRow(item) {
     const { text, full } = addressOf(item);
     if (!text) return null;
     return el("div", { class: "addr" },
-      el("span", { class: "addr-text", text: full ? text : `${text} (번지는 로그인하면 보여)` }),
+      el("span", { class: "addr-text", text: full ? text : `${text} (${lotNote(item)})` }),
       el("button", { type: "button", class: "addr-copy", text: "주소 복사", onclick: async (event) => {
         event.stopPropagation();
         const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
@@ -772,6 +785,7 @@
     card.append(starButton(item), ...(item.kind === "villa" ? villaCard(item) : auctionCard(item)).filter(Boolean));
     const out = outReason(item);
     if (out) card.append(el("div", { class: "out-reason", text: `빠진 이유: ${out}` }));
+    for (const line of zoneNotes(item)) card.append(el("div", { class: "note warn-note", text: `⚠ ${line}` }));
     if (notes[item.id]) card.append(el("div", { class: "note", text: notes[item.id] }));
     const otherNote = othersLine(item);
     if (otherNote) card.append(otherNote);
@@ -876,13 +890,14 @@
     const body = [];
     if (item.gone) body.push(el("div", { class: "note warn-note", text: `${item.gone} 수집부터 네이버 목록에 없어 — 거래됐거나 내렸을 가능성이 커. 아래는 마지막으로 본 정보야.` }));
     if (item.buyWarning) body.push(el("div", { class: "note warn-note", text: `⚠ ${item.buyWarning}` }));
+    for (const line of zoneNotes(item)) body.push(el("div", { class: "note warn-note", text: `⚠ ${line}` }));
     if (isVilla) {
       const d = item.detail;
       body.push(d ? section(`상세 분석 — ${d.status}${d.fetched ? ` (${d.fetched} 기준)` : ""}`,
         d.drops?.length ? el("div", { class: "note warn-note", text: `탈락: ${d.drops.join(" · ")}` }) : null,
         d.checks?.length ? el("div", { class: "note", text: `확인할 것: ${d.checks.join(" · ")}` }) : null,
         kv([
-          ["주소", addressOf(item).full ? addressRow(item) : "로그인하면 보여(번지 비공개 매물은 중개사 문의)"], ["준공", d.builtYear ? `${d.builtYear}년 (${new Date().getFullYear() - d.builtYear}년차)` : ""],
+          ["주소", addressOf(item).full ? addressRow(item) : lotNote(item)], ["준공", d.builtYear ? `${d.builtYear}년 (${new Date().getFullYear() - d.builtYear}년차)` : ""],
           ["구조·용도", [d.structure, d.purpose].filter(Boolean).join(" · ")], ["세대·층수", [d.households ? `${d.households}세대` : "", d.floors ? `지상 ${d.floors}층` : ""].filter(Boolean).join(" · ")],
           ["엘리베이터", d.elevators === undefined ? "" : d.elevators ? `${d.elevators}대` : "없음"],
           ["주차", [d.parkingCount !== undefined ? `${d.parkingCount}대` : "", d.parking === "N" ? "주차 불가" : d.parking === "Y" ? "주차 가능" : ""].filter(Boolean).join(" · ")],
