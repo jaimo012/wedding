@@ -147,6 +147,11 @@ def score_items(row: dict[str, Any], detail: dict[str, Any], extra: dict[str, An
         add((-1, f"입주 시점 확인 필요: {extra['입주']['입주근거']}"))
     if row.get("입주권확인"):
         add((-3, row["입주권확인"]))
+    value = extra.get("가격분석") or {}
+    if value.get("compare") == "싼 편":
+        add((1, f"대지 평당가가 같은 구역 매물보다 쌈({value['land']:,}만 vs 중앙값 {value['zoneMedian']:,}만)"))
+    elif value.get("compare") == "비싼 편":
+        add((-1, f"대지 평당가가 같은 구역 매물보다 비쌈({value['land']:,}만 vs 중앙값 {value['zoneMedian']:,}만)"))
     if extra["돈"]["남는현금"] >= 10000:
         add((1, f"현금 여유 {extra['돈']['남는현금'] / 10000:.1f}억"))
     if extra["피드백"] == "검토":

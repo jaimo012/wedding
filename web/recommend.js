@@ -23,6 +23,8 @@
   const sync = load(STORE.sync, { who: "", secret: "", pending: [] });
   sync.pending = sync.pending || [];
   let posts = [];
+  let vault = null;
+  let addresses = {}; // 매물ID → 전체 주소(잠긴 칸을 비밀 문구로 푼 것 — '시트 연결'한 브라우저만)
   let others = {}; // 매물ID → [{who, decision, reasons, note}]
   const cardIndex = {}; // 매물ID·글ID → 시트에 보낼 기본 정보
 
@@ -103,6 +105,7 @@
     try {
       await callSheet({ action: "list" });
       toast(`연결됐어 — ${sync.who} 이름으로 저장할게`);
+      await unlockAddresses();
       await flushSync();
       await loadOthers();
     } catch {
@@ -111,6 +114,9 @@
     }
   }
   function setState(text) { $("#syncState").textContent = text; }
+  async function unlockAddresses() {
+    addresses = syncReady() && window.WDVault ? await window.WDVault.openVault(vault, sync.secret) : {};
+  }
 
   /* ---------- 글 목록 ---------- */
   function decidedCount(post) {
@@ -189,6 +195,46 @@
     box.append(el("p", { class: "fb-title", text: "내 피드백" }), decisionRow, el("p", { class: "fb-sub", text: "이유 (여러 개)" }), chips, note, ...otherLines);
     return box;
   }
+  function addressLine(id, fallback) {
+    const full = addresses[id];
+    const text = full || fallback;
+    return el("div", { class: "addr" }, [
+      el("span", { class: "addr-text", text: full ? text : `${fallback} (번지는 시트 연결하면 보여)` }),
+      el("button", { type: "button", class: "btn small ghost", text: "주소 복사", onclick: async () => {
+        const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
+        toast(ok ? `'${text}' 복사했어 — 재개발닷컴 검색창에 붙여 넣어` : `복사 실패 — 직접 길게 눌러 복사해`);
+      } }),
+    ]);
+  }
+  const won = (manwon) => (manwon ? `${Math.round(manwon).toLocaleString("ko-KR")}만` : "—");
+
+  /* ---------- 추천 종합 표(글 맨 위) — 줄을 누르면 그 카드로 ---------- */
+  function summaryTable(post) {
+    const head = ["#", "군", "매물", "가격", "전용", "대지 평당", "역", "구역·단계", "입주", "결론", "내 판단"];
+    const rows = post.cards.map((card) => {
+      const go = () => document.getElementById(`c-${card.no}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      const mine = review[card.id]?.state || "";
+      return el("tr", { tabindex: "0", onclick: go, onkeydown: (e) => { if (e.key === "Enter") go(); } }, [
+        el("td", { text: String(card.rank) }), el("td", { text: `${card.tier}` }),
+        el("th", { scope: "row", text: card.title }), el("td", { class: "num", text: eok(card.price) }),
+        el("td", { class: "num", text: `${Number(card.home.area) || "?"}㎡` }),
+        el("td", { class: "num", text: card.value?.land ? `${won(card.value.land)}${card.value.compare ? ` (${card.value.compare})` : ""}` : "—" }),
+        el("td", { text: `${(card.place.station || "").replace(/역.*/, "역")} ${card.place.dist || "?"}m` }),
+        el("td", { text: [card.zone.type.split(" / ")[0], card.zone.stage.split(" / ").pop()].filter(Boolean).join(" · ") }),
+        el("td", { text: card.moveIn.when }),
+        el("td", {}, card.verdict ? el("span", { class: `badge ${VERDICT_CLASS[card.verdict] || "mute"}`, text: card.verdict }) : "—"),
+        el("td", { text: mine || "—" }),
+      ]);
+    });
+    return el("div", { class: "summary" }, [
+      el("p", { class: "memo-title", text: "추천 종합 — 줄을 누르면 카드로 가" }),
+      el("div", { class: "table-wrap" }, el("table", {}, [
+        el("thead", {}, el("tr", {}, head.map((h) => el("th", { scope: "col", text: h })))),
+        el("tbody", {}, rows),
+      ])),
+    ]);
+  }
+
   function renderCard(card, post) {
     cardIndex[card.id] = { kind: "villa", title: card.title, region: card.region, price: card.price, areaSqm: Number(card.home.area) || "",
       floor: card.home.floor, zone: "안", zoneName: card.zone.name, stageClass: card.zone.stage,
@@ -206,6 +252,7 @@
         decided ? el("span", { class: `badge ${decided === DROP ? "bad" : decided === HOLD ? "warn" : "good"}`, text: `내 판단: ${decided}` }) : null,
       ]),
       el("h2", { class: "rc-title", text: `${card.title} · ${eok(card.price)}` }),
+      addressLine(card.id, `${card.region} ${card.title.split(" ").pop()}`.replace("서울시", "서울특별시")),
       card.line ? el("p", { class: "rc-line", text: card.line }) : null,
       el("div", { class: "links" }, [
         safeUrl(card.link) ? el("a", { class: "btn", href: card.link, target: "_blank", rel: "noopener", text: "매물 보기" }) : null,
@@ -220,6 +267,7 @@
         row("매수 제한", `${card.sale.verdict} — ${card.sale.reasons.join(" / ")}`),
         row("입주", `세입자 ${card.moveIn.tenant} · 입주 가능 ${card.moveIn.when} · ${card.moveIn.verdict}`),
         row("입주 근거", card.moveIn.basis),
+        row("가격 분석", card.value?.text),
         row("예산", card.budget === "빠듯" ? "빠듯 — 예산 상한 근처" : "여유"),
       ]),
       card.memo ? el("div", { class: "memo" }, [el("p", { class: "memo-title", text: "Chatty 조사 메모" }), el("p", { text: card.memo })]) : null,
@@ -230,7 +278,7 @@
       card.sameZone.length ? el("details", { class: "sec" }, [
         el("summary", { text: `같은 구역 다른 매물 (${card.sameZone.length})` }),
         el("ul", {}, card.sameZone.map((o) => el("li", {}, safeUrl(o.link)
-          ? el("a", { href: o.link, target: "_blank", rel: "noopener", text: `${eok(o.price)} · 전용 ${o.area}㎡ · ${o.floor}층 · 입주 ${o.when}` })
+          ? el("a", { href: o.link, target: "_blank", rel: "noopener", text: `${eok(o.price)} · 전용 ${o.area}㎡ · ${o.floor}층${o.landPer ? ` · 대지 평당 ${won(o.landPer)}` : ""} · 입주 ${o.when}${addresses[o.id] ? ` · ${addresses[o.id]}` : ""}` })
           : el("span", { text: `${eok(o.price)} · 전용 ${o.area}㎡` })))),
       ]) : null,
       feedbackBox(card),
@@ -244,14 +292,17 @@
     const main = $("#main");
     main.replaceChildren();
     if (post.notice) main.append(el("div", { class: "notice" }, [el("p", { class: "memo-title", text: "꼭 알아야 할 것" }), el("p", { text: post.notice })]));
+    main.append(summaryTable(post));
+    const grid = el("div", { class: "cards" });
     let tier = null;
     for (const card of post.cards) {
       if (card.tier !== tier) {
         tier = card.tier;
-        main.append(el("h3", { class: "tier-head", text: `${tier}군 — ${(post.tiers || {})[tier] || ""}` }));
+        grid.append(el("h3", { class: "tier-head", text: `${tier}군 — ${(post.tiers || {})[tier] || ""}` }));
       }
-      main.append(renderCard(card, post));
+      grid.append(renderCard(card, post));
     }
+    main.append(grid);
     const postId = `r:${post.date}`;
     cardIndex[postId] = { kind: "recommend", title: post.title, stillListed: false };
     const overall = el("textarea", { rows: "3", placeholder: "이번 추천 전체에 대한 의견 (기준·순서·빠진 지역 등) — 다음 추천에 반영해", "aria-label": "추천 전체 의견" });
@@ -279,7 +330,10 @@
     window.addEventListener("hashchange", route);
     try {
       const response = await fetch("recommend.json", { cache: "no-cache" });
-      posts = (await response.json()).posts || [];
+      const body = await response.json();
+      posts = body.posts || [];
+      vault = body.vault || null;
+      await unlockAddresses();
     } catch {
       $("#main").replaceChildren(el("p", { class: "empty", text: "추천 글을 못 불러왔어. 잠시 뒤 새로고침해 줘." }));
       return;

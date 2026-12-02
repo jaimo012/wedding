@@ -23,6 +23,9 @@ from typing import Any
 
 from auction.court_docs import doc_path
 from auction.doc_analysis import analyze
+from naver_land.price_analysis import analyze as price_value
+from naver_land.price_analysis import zone_land_medians
+from naver_land.site_vault import build_vault, full_address
 from naver_land.zone_tag import classify_stage
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -34,8 +37,15 @@ VILLA_DETAILS = PROJECT_ROOT / "data" / "villa" / "details.json"
 VILLA_JAEGEBAL = PROJECT_ROOT / "data" / "villa" / "jaegebal_zone.json"
 GONE_KEEP_DAYS = 30
 AUCTION_DIR = PROJECT_ROOT / "data" / "auction"
-WEB_FILES = ("index.html", "style.css", "app.js", "recommend.html", "recommend.css", "recommend.js")
+WEB_FILES = ("index.html", "style.css", "app.js", "recommend.html", "recommend.css", "recommend.js", "vault.js")
 SAFE_LINK = re.compile(r"^https://[\w.-]+/")
+
+
+def feedback_secret() -> str:
+    """피드백 시트 비밀 문구(.env FEEDBACK_SECRET). 없으면 빈 글 — 그러면 매물 주소를 아예 안 싣는다."""
+    from funnel import _secret
+
+    return _secret()
 
 
 def read_csv(path: Path | None) -> list[dict[str, str]]:
@@ -345,6 +355,12 @@ def main() -> int:
         item["analysis"] = analyze(doc) if doc else None  # 법원 문서 분석(이름 없는 요약만)
         item["appraisal"] = appraisal_summary(row.get("사건키", ""))  # 감정평가서 Chatty 분석(사람이 PDF 를 넣은 물건만)
         auction.append(item)
+    # 가격 분석(2026-12-02 알파): 대지지분·전용 평당가, 같은 구역 매물 대지 평당가 중앙값과 비교
+    zone_medians = zone_land_medians((item.get("zoneName", ""), item.get("priceManwon"), (item["detail"] or {}).get("landShareSqm"))
+                                     for item in villa)
+    for item in villa:
+        item["value"] = price_value(item.get("priceManwon"), item.get("areaSqm"), (item["detail"] or {}).get("landShareSqm"),
+                                zone_medians.get(item.get("zoneName", "")))
     mode = load_json(PROJECT_ROOT / "config" / "site.json").get("mode", "all")
     if mode == "sample":
         villa_ids = set(read_lines(PROJECT_ROOT / "data" / "sample" / "villa_ids.txt"))
@@ -355,7 +371,15 @@ def main() -> int:
     gone = [g for g in gone_villa_items(VILLA_STATE, date.today()) if g["id"] not in live_ids]
     if mode == "sample":
         gone = [g for g in gone if g["id"].split(":", 1)[1] in villa_ids]
+    # 매물 지번은 공개로 싣지 않는다 — '시트 연결'한 브라우저만 풀리게 잠근다(naver_land.site_vault, 경매 주소는 법원 공개라 그대로)
+    secret = feedback_secret()
+    addresses = {}
+    for item in villa:
+        lot = (item["detail"] or {}).pop("jibun", "") if item["detail"] else ""
+        if lot:
+            addresses[item["id"]] = full_address(item.get("region", ""), lot)
     data = {
+        "vault": build_vault(addresses, secret),
         "updated": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "today": date.today().isoformat(),
         "mode": mode,
@@ -367,7 +391,7 @@ def main() -> int:
     for name in WEB_FILES:
         shutil.copyfile(WEB_DIR / name, SITE_DIR / name)
     # 브라우저·깃허브 캐시 때문에 '새 화면 + 옛 스타일'이 섞이지 않게 파일 내용 해시를 주소에 붙인다(2026-12-01 실제로 섞임)
-    for page, assets in (("index.html", ("style.css", "app.js")), ("recommend.html", ("recommend.css", "recommend.js"))):
+    for page, assets in (("index.html", ("style.css", "vault.js", "app.js")), ("recommend.html", ("recommend.css", "vault.js", "recommend.js"))):
         html = (SITE_DIR / page).read_text(encoding="utf-8")
         for name in assets:
             digest = hashlib.md5((SITE_DIR / name).read_bytes()).hexdigest()[:8]
@@ -376,9 +400,11 @@ def main() -> int:
     # 추천 게시판(2026-12-02 알파): 날짜별 추천 글 — 예산 숫자·지번은 recommend_post 가 이미 뺐고, 여기서 한 번 더 검사한다
     from naver_land.recommend_post import site_posts
 
-    posts = site_posts()
-    (SITE_DIR / "recommend.json").write_text(json.dumps({"updated": data["updated"], "posts": posts}, ensure_ascii=False,
-                                                        separators=(",", ":")), encoding="utf-8")
+    post_addresses: dict[str, str] = {}
+    posts = site_posts(addresses=post_addresses)
+    (SITE_DIR / "recommend.json").write_text(json.dumps({"updated": data["updated"], "posts": posts,
+                                                         "vault": build_vault(post_addresses, secret)},
+                                                        ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (SITE_DIR / "data.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (SITE_DIR / ".nojekyll").write_text("", encoding="utf-8")
     analyzed = sum(1 for item in villa if item["detail"])

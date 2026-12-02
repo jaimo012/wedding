@@ -278,3 +278,10 @@ dialog.image-viewer::backdrop { background: rgba(5, 8, 20, .8); }
 @media (prefers-reduced-motion: reduce) {
   .card, .star.pop, dialog.detail[open] { animation: none; }
 }
+
+/* 주소 줄(2026-12-02 알파) — 복사해서 재개발닷컴·카카오맵에 바로 검색 */
+.addr { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px; padding: 6px 8px; background: var(--bg); border-radius: 10px; }
+.addr-text { flex: 1; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.addr-copy { flex: none; min-height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--accent); background: var(--accent-soft);
+  color: var(--accent); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.detail .addr { margin: 8px 0; }

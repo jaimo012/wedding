@@ -74,8 +74,10 @@ def card_to_public(card: dict[str, Any], rank: int) -> dict[str, Any]:
         "cons": [_clean(t) for p, t in card["점수항목"] if p <= 0 and item_text(t)],
         "checks": [_clean(t) for t in checks(card)],
         "sameZone": [{"id": f"v:{o['row'].get('매물번호')}", "link": o["row"].get("링크", ""), "price": o["가격"],
-                      "area": o["row"].get("전용㎡"), "floor": o["row"].get("층"), "when": o["입주"]["입주가능"]}
+                      "area": o["row"].get("전용㎡"), "floor": o["row"].get("층"), "when": o["입주"]["입주가능"],
+                      "landPer": (o.get("가격분석") or {}).get("land"), "_lot": (o["detail"] or {}).get("지번") or ""}
                      for o in card.get("같은구역", [])[:5]],
+        "value": card.get("가격분석") or {},
         "verdict": "", "line": "", "memo": "",
         "_lot": detail.get("지번") or "",  # 검사용 — 사이트로 낼 때 지운다
     }
@@ -140,9 +142,12 @@ def fill(day: str, notice: str | None = None, no: str | None = None, verdict: st
     return []
 
 
-def site_posts(posts_dir: Path = POSTS_DIR) -> list[dict[str, Any]]:
+def site_posts(posts_dir: Path = POSTS_DIR, addresses: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """사이트용 글 목록(최신 글 먼저). 검사용 칸(_lot)을 지우고, 공개 검사에 걸린 글자는 가린다.
-    같은 매물이 이전 글에도 나왔으면 'again'(몇 번째 추천인지)을 붙인다."""
+    같은 매물이 이전 글에도 나왔으면 'again'(몇 번째 추천인지)을 붙인다.
+    addresses 를 주면 {매물ID: 전체 주소}를 채운다 — 사이트는 이걸 잠가서(naver_land.site_vault) 싣는다."""
+    from naver_land.site_vault import full_address
+
     posts = []
     for path in sorted(posts_dir.glob("????-??-??.json")):
         try:
@@ -161,7 +166,13 @@ def site_posts(posts_dir: Path = POSTS_DIR) -> list[dict[str, Any]]:
                     log.warning("%s %s 의 %s 에 공개 불가 내용 — 가림", post["date"], card["no"], key)
                     card[key] = "(공개할 수 없는 내용이 있어 가렸어)"
             card["answers"] = [a for a in card.get("answers", []) if not public_problems(a.get("text", ""), lots)]
+            if addresses is not None:
+                addresses[card["id"]] = full_address(card.get("region", ""), card.get("_lot", ""))
+                for other in card.get("sameZone", []):
+                    addresses[other["id"]] = full_address(card.get("region", ""), other.get("_lot", ""))
             card.pop("_lot", None)
+            for other in card.get("sameZone", []):
+                other.pop("_lot", None)
             seen[card["id"]] = seen.get(card["id"], 0) + 1
             card["again"] = seen[card["id"]]
     return list(reversed(posts))

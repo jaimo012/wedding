@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from naver_land.move_in import move_in
+from naver_land.price_analysis import analyze, zone_land_medians
 from naver_land.recommend_card import TIER_NAMES, render_report
 from naver_land.recommend_post import save_post
 from naver_land.recommend_rules import SALE_NO, cash_needed, housing_problem, load_rules, region_tier, sale_rule, score_items
@@ -86,7 +87,8 @@ def station_distances(row: dict[str, Any], points: dict[str, tuple[float, float]
 
 def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, Any], signals: list[str],
                roadview: dict[str, Any], feedback: str, rules: dict[str, Any], today: date,
-               tier_points: dict[str, tuple[float, float]] | None = None) -> dict[str, Any]:
+               tier_points: dict[str, tuple[float, float]] | None = None,
+               zone_medians: dict[str, tuple[float, int]] | None = None) -> dict[str, Any]:
     """한 매물의 카드 자료(거르기 전). 거르기는 drop_reason 이 한다."""
     year = _year(detail)
     price = float(row.get("가격(만원)") or 0)
@@ -96,6 +98,7 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
             "군": region_tier(row.get("지역", ""), rules, station_distances(row, tier_points or {})), "연식": year, "최근연식기준": rules["최근연식_사용승인연도"], "가격": price,
             "돈": cash_needed(price, year, rules), "입주": move_in(detail, date.fromisoformat(rules["입주마감"]), today),
             "로드뷰등급": roadview.get("등급", ""), "로드뷰평": roadview.get("평", ""), "피드백": feedback}
+    card["가격분석"] = analyze(price, row.get("전용㎡"), detail.get("대지지분㎡"), (zone_medians or {}).get(zone["이름"]))
     card["점수항목"] = score_items(row, detail, card)
     card["점수"] = sum(points for points, _ in card["점수항목"])
     return card
@@ -135,6 +138,10 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int]) -> tuple[li
     decisions = latest_decisions(_json(PROJECT_ROOT / "data" / "feedback_cache.json").get("rows", []))
     dropped = user_dropped_ids()
     tier_points = tier_station_points(rules)
+    # 같은 구역 대지 평당가 중앙값(호가) — 구역 이름은 후보 칸, 없으면 재개발닷컴 결과
+    zone_medians = zone_land_medians(
+        (r.get("구역명") or (jaegebal.get(str(r.get("매물번호"))) or {}).get("구역명", ""), r.get("가격(만원)"),
+         (details.get(str(r.get("매물번호"))) or {}).get("대지지분㎡")) for r in rows)
     counts: Counter = Counter()
     cards = []
     for row in rows:
@@ -150,7 +157,7 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int]) -> tuple[li
         if detail.get("상세판정") not in ("통과", "확인"):
             counts["상세 탈락·미수집"] += 1
             continue
-        card = build_card(row, detail, jaegebal.get(no) or {}, found, roadview.get(no) or {}, decisions.get(f"v:{no}", ""), rules, today, tier_points)
+        card = build_card(row, detail, jaegebal.get(no) or {}, found, roadview.get(no) or {}, decisions.get(f"v:{no}", ""), rules, today, tier_points, zone_medians)
         reason = drop_reason(card, rules)
         if reason:
             counts[reason] += 1

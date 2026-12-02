@@ -1,0 +1,71 @@
+"""공개 사이트의 잠긴 칸 — 매물 주소(지번)를 비밀 문구를 아는 브라우저에서만 풀리게 암호화한다(2026-12-02 알파 요청).
+
+왜: 알파는 주소를 복사해 재개발닷컴에서 바로 검색하고 싶다. 하지만 사이트는 공개라 매물 지번을 그대로 실을 수 없다
+(2026-12-02 전체 공개 시도가 '지번 대량 공개'로 막힘). 그래서 피드백 시트의 비밀 문구(FEEDBACK_SECRET)로 잠근다.
+'시트 연결'을 한 브라우저(비밀 문구가 저장돼 있음)만 주소가 보인다. 경매 주소는 법원 공개 자료라 잠그지 않는다.
+
+방식(파이썬 표준 라이브러리만 — 브라우저 WebCrypto 로 똑같이 푼다, web/vault.js):
+  키 = PBKDF2-HMAC-SHA256(비밀 문구, salt, ITERATIONS) 32바이트
+  암호 = 평문 XOR 키흐름, 키흐름 블록 i = HMAC-SHA256(키, b"ks" + nonce + i(4바이트 빅엔디언))
+  검사값 = HMAC-SHA256(키, b"tag" + nonce + 암호)[:16]
+  저장 = base64(nonce 16바이트 + 암호 + 검사값)
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import os
+from typing import Any
+
+ITERATIONS = 150_000
+NONCE_BYTES = 16
+TAG_BYTES = 16
+KEY_BYTES = 32
+
+
+def derive_key(secret: str, salt: bytes, iterations: int = ITERATIONS) -> bytes:
+    if not secret:
+        raise ValueError("비밀 문구가 비어 있다")
+    return hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, iterations, KEY_BYTES)
+
+
+def _keystream(key: bytes, nonce: bytes, length: int) -> bytes:
+    blocks = []
+    for index in range((length + 31) // 32):
+        blocks.append(hmac.new(key, b"ks" + nonce + index.to_bytes(4, "big"), hashlib.sha256).digest())
+    return b"".join(blocks)[:length]
+
+
+def seal(text: str, key: bytes, nonce: bytes | None = None) -> str:
+    nonce = nonce or os.urandom(NONCE_BYTES)
+    plain = text.encode("utf-8")
+    cipher = bytes(a ^ b for a, b in zip(plain, _keystream(key, nonce, len(plain))))
+    tag = hmac.new(key, b"tag" + nonce + cipher, hashlib.sha256).digest()[:TAG_BYTES]
+    return base64.b64encode(nonce + cipher + tag).decode("ascii")
+
+
+def open_sealed(token: str, key: bytes) -> str:
+    """seal 의 반대(테스트·확인용). 검사값이 틀리면 ValueError."""
+    raw = base64.b64decode(token)
+    nonce, cipher, tag = raw[:NONCE_BYTES], raw[NONCE_BYTES:-TAG_BYTES], raw[-TAG_BYTES:]
+    expected = hmac.new(key, b"tag" + nonce + cipher, hashlib.sha256).digest()[:TAG_BYTES]
+    if not hmac.compare_digest(tag, expected):
+        raise ValueError("비밀 문구가 다르거나 자료가 깨졌다")
+    return bytes(a ^ b for a, b in zip(cipher, _keystream(key, nonce, len(cipher)))).decode("utf-8")
+
+
+def build_vault(entries: dict[str, str], secret: str) -> dict[str, Any] | None:
+    """{매물ID: 주소} → 사이트에 싣는 잠긴 칸. 비밀 문구가 없으면 None(주소를 아예 안 싣는다)."""
+    if not secret or not entries:
+        return None
+    salt = os.urandom(16)
+    key = derive_key(secret, salt)
+    return {"v": 1, "salt": base64.b64encode(salt).decode("ascii"), "iter": ITERATIONS,
+            "items": {item_id: seal(text, key) for item_id, text in entries.items() if text}}
+
+
+def full_address(region: str, lot: str) -> str:
+    """'서울시 관악구' + '봉천동 635-124' → '서울특별시 관악구 봉천동 635-124'(재개발닷컴 검색에 그대로 붙인다)."""
+    region = str(region or "").replace("서울시", "서울특별시", 1)
+    return f"{region} {lot}".strip() if lot else ""
