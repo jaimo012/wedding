@@ -59,10 +59,10 @@
     3: "서울 은평·노원·성북·관악·중랑", 4: "경기" };
   const CUSTOM = "__custom"; // 가격·전용 구간 '직접 입력'
   const FILTER_VER = 2;
-  const SWITCH_LABELS = { hideFirst: "1층 빼기", hideNoLift: "엘베 없는 4층 이상 빼기", onlyEarly: "초기 단계 구역만", onlyNew: "신규·변동만" };
+  const SWITCH_LABELS = { onlyInside: "구역 안만", hideFirst: "1층 빼기", hideNoLift: "엘베 없는 4층 이상 빼기", onlyEarly: "초기 단계 구역만", onlyNew: "신규·변동만" };
   const NO_LIFT_FLOOR = 4;
   const defaults = { tab: "villa", q: "", tiers: [], regions: [], zoneNames: [], states: [...DEFAULT_STATES], reviews: [], priceMin: "", priceMax: "",
-    areaMin: "", areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, hideNoLift: false, onlyEarly: false,
+    areaMin: "", areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, onlyInside: false, hideFirst: false, hideNoLift: false, onlyEarly: false,
     sort: "smart", view: "card", filterVer: FILTER_VER };
   const savedUi = load(STORE.ui, {});
   if (savedUi.filterVer !== FILTER_VER) {
@@ -325,6 +325,7 @@
       const left = dday(item.saleDate);
       if (left === null || left > Number(ui.ddayMax)) return false;
     }
+    if (ui.onlyInside && item.zone !== "안") return false; // 구역 판정 '안'만(경계·같은 동·확인 대기 빼기, 2026-12-02 알파)
     if (ui.onlyNew && !item.isNew && !item.change) return false;
     if (ui.hideFirst && (item.floorMark === "1층" || item.floorNo === 1)) return false;
     // 엘리베이터 수를 모르면(상세 분석 전) 빼지 않는다
@@ -369,7 +370,7 @@
   }
   function toggleIn(list, value) { const i = list.indexOf(value); if (i >= 0) list.splice(i, 1); else list.push(value); }
   const sameList = (a, b) => a.length === b.length && a.every((v) => b.includes(v));
-  const PANEL_SWITCHES = ["hideFirst", "hideNoLift", "onlyEarly", "onlyNew"];
+  const PANEL_SWITCHES = ["onlyInside", "hideFirst", "hideNoLift", "onlyEarly", "onlyNew"];
   function renderFilters() {
     const items = baseItems();
     renderTierButtons(items);
