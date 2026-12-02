@@ -202,3 +202,17 @@ class CardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ZoneFlagsTest(unittest.TestCase):
+    """구역 메모·보존형 사업(2026-12-02 알파 기준 ②③④⑤)."""
+    NOTES = [{"포함": ["자양2동 681"], "처리": "제외", "글": "대상지 철회"},
+             {"포함": ["상도동", "모아타운"], "처리": "경고", "글": "신탁 시행자 지정"}]
+
+    def test_flags(self):
+        from naver_land.recommend_rules import PRESERVATION_REASON, zone_flags
+        self.assertEqual(zone_flags("서울시 광진구 자양동 자양2동 681 모아타운", "자양2동 681", "모아타운", self.NOTES), ("대상지 철회", []))
+        self.assertEqual(zone_flags("서울시 동작구 상도동 소규모주택정비 관리지역(모아타운)", "", "관리지역(모아타운)", self.NOTES),
+                         ("", ["신탁 시행자 지정"]))
+        self.assertEqual(zone_flags("혜화동 성곽마을 주거환경관리사업", "성곽마을 주거환경관리사업", "정비구역", self.NOTES)[0], PRESERVATION_REASON)
+        self.assertEqual(zone_flags("서울시 강동구 천호동 신통", "천호6", "신속통합기획", self.NOTES), ("", []))

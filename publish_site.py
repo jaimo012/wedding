@@ -405,6 +405,18 @@ def auction_item(row: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def apply_zone_flags(item: dict[str, Any]) -> None:
+    """구역 메모·보존형 사업(2026-12-02 알파 기준 ②③④⑤) → outReason(보드 '빠진 것' 이유)·zoneWarnings(카드 경고)."""
+    from naver_land.recommend_rules import zone_flags
+
+    text = " ".join(str(item.get(key) or "") for key in ("region", "dong", "title", "zoneName", "zoneType", "zoneStage", "early"))
+    out, warnings = zone_flags(text, item.get("zoneName", ""), item.get("zoneType", ""))
+    if out:
+        item["outReason"] = out
+    if warnings:
+        item["zoneWarnings"] = warnings
+
+
 def assign_tiers(items: list[dict[str, Any]]) -> None:
     """매물마다 지역 군(1~4군)을 붙인다 — 보드 맨 위 군 버튼용(2026-12-02 알파).
 
@@ -477,6 +489,8 @@ def main() -> int:
     if mode == "sample":
         gone = [g for g in gone if g["id"].split(":", 1)[1] in villa_ids]
     assign_tiers([*villa, *auction, *gone])
+    for item in [*villa, *auction, *gone]:
+        apply_zone_flags(item)
     # 매물 지번은 공개로 싣지 않는다 — '시트 연결'한 브라우저만 풀리게 잠근다(naver_land.site_vault, 경매 주소는 법원 공개라 그대로)
     secret = feedback_secret()
     sealer = Sealer(secret) if secret else None

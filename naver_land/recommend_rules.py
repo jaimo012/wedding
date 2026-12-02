@@ -118,6 +118,32 @@ def region_tier(region: str, rules: dict[str, Any], station_dists: dict[str, flo
     return base
 
 
+# 구역 메모(2026-12-02 알파 피드백 — 기준 ③철회 제외·④지주택 경고·⑤신탁 시행자 지정 경고): config/zone_notes.json
+ZONE_NOTES_PATH = PROJECT_ROOT / "config" / "zone_notes.json"
+NOTE_DROP, NOTE_WARN = "제외", "경고"
+PRESERVATION_REASON = "아파트를 새로 짓지 않는 사업(주거환경관리·도시재생 등) — 새 아파트 권리 없음"
+try:
+    ZONE_NOTES: list[dict[str, Any]] = json.loads(ZONE_NOTES_PATH.read_text(encoding="utf-8")).get("메모", [])
+except (OSError, json.JSONDecodeError):
+    ZONE_NOTES = []
+
+
+def zone_flags(text: str, zone_name: str, zone_type: str, notes: list[dict[str, Any]] | None = None) -> tuple[str, list[str]]:
+    """매물 글(지역·동·구역·유형·초기구역을 이은 것) → (뺄 이유, 경고들).
+
+    뺄 이유: 구역 메모 '제외'(예: 대상지 철회) 또는 보존형 사업(기준 ②, NO_NEW_HOUSING). 없으면 "".
+    """
+    notes = ZONE_NOTES if notes is None else notes
+    hits = [note for note in notes if note.get("포함") and all(word in text for word in note["포함"])]
+    drops = [note["글"] for note in hits if note.get("처리") == NOTE_DROP]
+    warnings = [note["글"] for note in hits if note.get("처리") == NOTE_WARN]
+    if drops:
+        return drops[0], warnings
+    if NO_NEW_HOUSING.search(f"{zone_name} {zone_type}"):
+        return PRESERVATION_REASON, warnings
+    return "", warnings
+
+
 def lock_in(zone_type: str) -> bool:
     """중도 하차가 어려운 사업 유형(모아·가로·소규모·재건축 — 조합설립인가 뒤 양도 제한)."""
     return bool(SMALL_TYPES.search(str(zone_type or "")) or "재건축" in str(zone_type or ""))

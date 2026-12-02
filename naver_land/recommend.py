@@ -23,7 +23,8 @@ from naver_land.move_in import move_in
 from naver_land.price_analysis import analyze, zone_land_medians
 from naver_land.recommend_card import TIER_NAMES, render_report
 from naver_land.recommend_post import next_post_id, save_post
-from naver_land.recommend_rules import SALE_NO, cash_needed, cautions, housing_problem, load_rules, region_tier, sale_rule, score_items
+from naver_land.recommend_rules import (SALE_NO, cash_needed, cautions, housing_problem, load_rules, region_tier, sale_rule, score_items,
+                                        zone_flags)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VILLA = PROJECT_ROOT / "data" / "villa"
@@ -102,6 +103,9 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
             "돈": cash_needed(price, year, rules), "입주": move_in(detail, date.fromisoformat(rules["입주마감"]), today),
             "비선호역": rules.get("비선호역", []), "로드뷰등급": roadview.get("등급", ""), "로드뷰평": roadview.get("평", ""), "피드백": feedback}
     card["경고"] = cautions(zone["이름"], zone["유형"], zone["단계"])
+    text = " ".join(str(v or "") for v in (row.get("지역"), row.get("동"), zone["이름"], zone["유형"], zone["단계"], row.get("구역명"), row.get("구역단계"), row.get("같은동 초기구역")))
+    card["구역제외"], zone_warnings = zone_flags(text, zone["이름"], zone["유형"])
+    card["경고"] += zone_warnings  # 지주택·신탁 시행자 지정 등(config/zone_notes.json)
     card["가격분석"] = analyze(price, row.get("전용㎡"), detail.get("대지지분㎡"), (zone_medians or {}).get(zone["이름"]))
     card["점수항목"] = score_items(row, detail, card)
     card["점수"] = sum(points for points, _ in card["점수항목"])
@@ -111,6 +115,8 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
 def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
     """추천에서 뺄 이유(없으면 빈 글). 1차 거르기(구역·상세·탈락)는 pick 이 먼저 한다."""
     row = card["row"]
+    if card.get("구역제외"):
+        return "구역 제외(철회·보존형 사업)"
     if housing_problem(card["detail"]):
         return "주택 아님(근생·오피스텔)"
     if row.get("접근판정") == "탈락":
