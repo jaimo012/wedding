@@ -74,6 +74,16 @@ def signals(entries: list[list[str]] | None) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+# 제한 고시(건축허가·착공 제한, 개발행위허가 제한)만으로는 '구역 안'이라 하지 않는다 — 어느 사업인지 모른다.
+# 2026-12-02 알파: 구역 이름 없이 제한만 걸린 북가좌·구의 매물을 둘 다 내림 → '확인 대기'로 둔다.
+RESTRICTION_ONLY = frozenset({"건축허가·착공제한지역", "개발행위허가제한지역"})
+
+
+def zone_evidence(found: list[str] | None) -> list[str]:
+    """'구역 안' 근거로 쓰는 지정만(정비구역·관리지역·사업시행구역 등). 제한 고시만 있으면 빈 목록."""
+    return [name for name in (found or []) if name not in RESTRICTION_ONLY]
+
+
 def weak_signals(entries: list[list[str]] | None) -> list[str]:
     found = [WEAK_CODES[code] for code, _, relation in (entries or []) if code in WEAK_CODES and relation != RELATION_TOUCH]
     return list(dict.fromkeys(found))

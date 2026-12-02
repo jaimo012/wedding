@@ -102,9 +102,13 @@ def villa_zone(no: str, row: dict[str, str], jaegebal: dict[str, Any], landuse_s
     """매매 최종 구역 판정 — 2026-12-01 알파 규칙: 공공 데이터(공식 지도 '안'·토지이용계획 재개발 지정)나
     재개발닷컴 중 하나라도 '안'이면 '안'. 재개발닷컴이 '밖'이고 공공 데이터도 없을 때만 '밖'.
     재개발닷컴을 아직 못 봤으면 공식 지도 판정 그대로(확인 대기 — 지우지 않는다)."""
+    from naver_land.landuse import zone_evidence
+
     result = jaegebal.get(str(no)) or {}
-    if row.get("구역판정") == "안" or landuse_signals or result.get("판정") == "안":
+    if row.get("구역판정") == "안" or zone_evidence(landuse_signals) or result.get("판정") == "안":
         return "안"
+    if landuse_signals and result.get("판정") != "밖":
+        return "재개발닷컴 확인"  # 제한 고시만 있음 — 어느 사업인지 확인 대기(2026-12-02 알파)
     if result.get("판정") == "밖":
         return "밖"
     return row.get("구역판정") or ""

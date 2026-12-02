@@ -104,7 +104,7 @@ def safe_link(value: str) -> str:
 
 
 from naver_land.landuse import CACHE_PATH as LANDUSE_CACHE  # noqa: E402
-from naver_land.landuse import pnu_of, weak_signals  # noqa: E402
+from naver_land.landuse import pnu_of, weak_signals, zone_evidence  # noqa: E402
 from naver_land.landuse import signals as landuse_signals  # noqa: E402
 
 
@@ -188,7 +188,8 @@ def map_source(item: dict[str, Any]) -> str:
 def apply_jaegebal(item: dict[str, Any], result: dict[str, Any] | None, landuse: list[str] | None = None) -> None:
     """최종 구역 판정 — 2026-12-01 알파 규칙: 공공 데이터(공식 지도·토지이용계획)나 재개발닷컴 중 하나라도 '안'이면 '안'.
     둘 다 없을 때만 '밖'. 재개발닷컴을 아직 못 봤으면 공식 지도 판정 그대로(확인 대기)."""
-    landuse = landuse or []
+    restriction_only = bool(landuse) and not zone_evidence(landuse)
+    landuse = zone_evidence(landuse)  # 제한 고시만으로는 '안'이라 하지 않는다(2026-12-02 알파)
     map_in = item.get("zone") == "안"
     verdict = (result or {}).get("판정")
     if verdict not in ("안", "밖"):
@@ -197,6 +198,8 @@ def apply_jaegebal(item: dict[str, Any], result: dict[str, Any] | None, landuse:
         elif landuse:
             item.update({"zone": "안", "zoneStage": " · ".join(landuse)})
             item["zoneSource"] = "토지이용계획(브이월드 공식) — 재개발닷컴 미확인"
+        elif restriction_only:
+            item["zoneSource"] = "제한 고시만 있음(어느 사업인지 미확인) — 재개발닷컴·구청 확인 대기"
         else:
             item["zoneSource"] = "공식 지도(재개발닷컴 미확인)"
         return

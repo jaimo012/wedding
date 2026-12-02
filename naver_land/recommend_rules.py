@@ -35,6 +35,13 @@ LOCK_IN_SOON = "조합설립인가추진"  # 단계에 이 말이 있으면 인�
 PRE_REVIEW = "사전검토"
 PRE_REVIEW_CAUTION = ("사전검토 단계 — 구역 경계·사업 방식(조합 재개발인지)이 아직 안 정해졌어. "
                       "사전검토는 주민 동의 40%로 시작하는 첫 단계라 경계가 바뀌거나 사업이 멈출 수 있어. 신중히 봐.")
+# 역 기준(2026-12-02 알파): 600m 넘으면 −1, 환승역 +1, 비선호역(notes 목록) −1
+FAR_STATION_PENALTY = -1
+STATION_PREFS_PATH = PROJECT_ROOT / "config" / "station_prefs.json"
+try:
+    STATION_PREFS: dict[str, Any] = json.loads(STATION_PREFS_PATH.read_text(encoding="utf-8"))
+except (OSError, json.JSONDecodeError):
+    STATION_PREFS = {}
 REDEV_TYPES = re.compile(r"재개발|신속통합|재정비|주택정비형|정비구역|정비예정")
 
 
@@ -153,8 +160,14 @@ def score_items(row: dict[str, Any], detail: dict[str, Any], extra: dict[str, An
         add((1, "재개발 — 관리처분 전까지 사고팔 수 있어 '살다가 매도' 전략에 맞음"))
     dist, climb = _number(row.get("역거리m")), _number(row.get("역보다높이m"))
     if dist is not None:
-        near = 2 if dist <= 300 else 1 if dist <= 500 else 0
-        add((near, f"{row.get('가까운역')} {dist:.0f}m" + ("" if near else "(500m 넘음)")))
+        far = STATION_PREFS.get("멀다_m", 600)
+        near = 2 if dist <= 300 else 1 if dist <= 500 else 0 if dist <= far else FAR_STATION_PENALTY
+        add((near, f"{row.get('가까운역')} {dist:.0f}m" + ("" if near > 0 else f"({far}m 넘음 — 역이 멀어)" if near < 0 else "(500m 넘음)")))
+    station_name = str(row.get("가까운역") or "").split(" ")[0]
+    if station_name and station_name.removesuffix("역") in STATION_PREFS.get("환승역", []):
+        add((1, f"{station_name} 환승역(더블역세권)"))
+    if station_name and station_name in extra.get("비선호역", []):
+        add((-1, f"{station_name} — 알파 비선호역"))
     if climb is not None:
         add((1, f"평지(역과 {climb:.0f}m 차)") if climb <= 10 else (-1, f"역보다 {climb:.0f}m 높음(언덕)") if climb >= 20 else (0, f"역보다 {climb:.0f}m 높음"))
     if row.get("접근판정") == "감점":

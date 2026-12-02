@@ -137,6 +137,17 @@ class FeedbackRuleTest(unittest.TestCase):
         self.assertTrue(any(p == -2 and "역세권 장기전세" in t for p, t in items))
         self.assertFalse(any("역세권 장기전세" in t for _, t in self.base("묵동 243-7", "모아타운", "대상지선정")))
 
+    def test_station_rules(self):
+        def items(dist, station, dislike=()):
+            row = {"역거리m": str(dist), "역보다높이m": "1", "전용㎡": "50", "가까운역": station}
+            extra = {"매수제한": "가능", "연식": 1990, "최근연식기준": 2000, "로드뷰등급": "", "로드뷰평": "", "피드백": "",
+                     "입주": {"입주판정": "일정 안", "입주근거": ""}, "돈": {"남는현금": 0}, "구역": {}, "비선호역": list(dislike)}
+            return score_items(row, {}, extra)
+        self.assertTrue(any(p == -1 and "역이 멀어" in t for p, t in items(631, "아차산역 5호선")))
+        self.assertFalse(any("역이 멀어" in t for _, t in items(550, "아차산역 5호선")))
+        self.assertTrue(any(p == 1 and "환승역" in t for p, t in items(292, "불광역 3호선")))
+        self.assertTrue(any(p == -1 and "비선호역" in t for p, t in items(349, "먹골역 7호선", ["먹골역"])))
+
     def test_lock_in_penalty_and_caution(self):
         items = self.base("묵동 243-7", "모아타운", "대상지선정")
         self.assertTrue(any(p == -2 and "중도 하차" in t for p, t in items))

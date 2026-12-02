@@ -98,7 +98,7 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
     card = {"row": row, "detail": detail, "구역": zone, "매수제한": sale, "매수제한사유": sale_reasons,
             "군": region_tier(row.get("지역", ""), rules, station_distances(row, tier_points or {})), "연식": year, "최근연식기준": rules["최근연식_사용승인연도"], "가격": price,
             "돈": cash_needed(price, year, rules), "입주": move_in(detail, date.fromisoformat(rules["입주마감"]), today),
-            "로드뷰등급": roadview.get("등급", ""), "로드뷰평": roadview.get("평", ""), "피드백": feedback}
+            "비선호역": rules.get("비선호역", []), "로드뷰등급": roadview.get("등급", ""), "로드뷰평": roadview.get("평", ""), "피드백": feedback}
     card["경고"] = cautions(zone["이름"], zone["유형"], zone["단계"])
     card["가격분석"] = analyze(price, row.get("전용㎡"), detail.get("대지지분㎡"), (zone_medians or {}).get(zone["이름"]))
     card["점수항목"] = score_items(row, detail, card)

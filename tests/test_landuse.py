@@ -91,3 +91,18 @@ class EarlyListTest(unittest.TestCase):
                                                           "구역이름": "상대원3", "유형": "재개발", "단계": "예정구역", "기준일": "2024-01-01"})
         self.assertEqual(address, "경기 성남시 중원구 상대원동 3309")
         self.assertEqual(label, "성남시 재개발")
+
+
+class ZoneEvidenceTest(unittest.TestCase):
+    """제한 고시만으로는 '구역 안'이 아니다(2026-12-02 알파)."""
+
+    def test_restriction_only_is_not_evidence(self):
+        from naver_land.landuse import zone_evidence
+        self.assertEqual(zone_evidence(["개발행위허가제한지역"]), [])
+        self.assertEqual(zone_evidence(["건축허가·착공제한지역", "정비구역"]), ["정비구역"])
+
+    def test_villa_zone_waits(self):
+        from funnel import villa_zone
+        self.assertEqual(villa_zone("1", {"구역판정": "초기구역 같은 동"}, {}, ["개발행위허가제한지역"]), "재개발닷컴 확인")
+        self.assertEqual(villa_zone("1", {"구역판정": "초기구역 같은 동"}, {}, ["정비구역"]), "안")
+        self.assertEqual(villa_zone("1", {"구역판정": ""}, {"1": {"판정": "밖"}}, ["개발행위허가제한지역"]), "밖")
