@@ -10,6 +10,7 @@
   const PICK = "검토", HOLD = "보류", DROP = "제외";
   const DECISIONS = ["미정", PICK, HOLD, DROP];
   const LEGACY_STATE = { "탈락": DROP };
+  const DEC_CLASS = { [PICK]: "pick", [HOLD]: "hold", [DROP]: "drop" }; // 내 판단 색(검토 초록·보류 주황·제외 빨강)
   const REASONS = ["가격", "면적·구조", "층·엘베", "1층 용도(상가·식당)", "언덕·경사", "노후·하자", "구역·단계", "역·교통", "세입자·입주일", "권리관계", "주변 환경", "기타"];
   const DAY_MS = 86400000;
   const PAGE_SIZE = 60; // 한 번에 그리는 개수 — 수천 건을 한꺼번에 그리면 휴대폰이 느려진다
@@ -39,6 +40,9 @@
     try { localStorage.removeItem(STORE.hidden); } catch { /* 무시 */ }
   }
   for (const entry of Object.values(review)) if (LEGACY_STATE[entry.state]) entry.state = LEGACY_STATE[entry.state];
+  // 예전에 '검토'로 둔 것도 ★관심에 넣는다(이 브라우저)
+  for (const [id, entry] of Object.entries(review)) if (entry.state === PICK && !fav[id]) fav[id] = { at: entry.at || todayText(), title: entry.title || "" };
+  save(STORE.fav, fav);
   save(STORE.review, review);
   const defaults = { tab: "villa", q: "", regions: [], zoneNames: [], zones: [], verdicts: [], reviews: [], priceMin: "", priceMax: "",
     areaMin: "", areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false,
@@ -396,11 +400,13 @@
   function setDecision(item, state) {
     const entry = review[item.id] || { reasons: [] };
     if (!state || entry.state === state) entry.state = ""; else entry.state = state;
+    // '검토'를 고르면 ★관심에도 넣는다(2026-12-02 알파). 검토를 풀어도 관심은 그대로 둔다(따로 넣었을 수도 있어서).
+    if (entry.state === PICK && !fav[item.id]) { fav[item.id] = { at: todayText(), title: item.title }; save(STORE.fav, fav); }
     Object.assign(entry, { at: todayText(), title: item.title, kind: item.kind });
     if (!entry.state && !(entry.reasons || []).length) delete review[item.id]; else review[item.id] = entry;
     save(STORE.review, review);
     queueSync(item.id);
-    toast(entry.state === DROP ? "제외했어 — 필터 '내가 제외한 것도 보기'로 다시 볼 수 있어" : entry.state === PICK ? "검토 대상으로 표시했어"
+    toast(entry.state === DROP ? "제외했어 — 필터 '내가 제외한 것도 보기'로 다시 볼 수 있어" : entry.state === PICK ? "검토 대상 — ★관심에도 넣었어"
       : entry.state === HOLD ? "보류 — 목록에 남겨 둘게" : "판단을 지웠어");
   }
   function toggleReason(item, reason) {
@@ -415,7 +421,7 @@
   function decisionBadge(item) {
     const state = decisionOf(item);
     if (state === "미정") return null;
-    return el("span", { class: `badge ${state === DROP ? "bad" : state === HOLD ? "hold" : "pick"}`, text: `내 판단: ${state}` });
+    return el("span", { class: `dec ${DEC_CLASS[state] || ""}`, text: `내 판단: ${state}` });
   }
   function feedbackRow(id) {
     const item = findItem(id) || {}, entry = review[id] || {};
@@ -671,7 +677,7 @@
         el("td", { text: item.floor || (item.floorNo ?? "") }),
         el("td", { class: "wrap", text: [item.zone, item.zoneName, item.early].filter(Boolean).join(" · ") }),
         el("td", { text: item.verdict || "" }),
-        el("td", { text: decisionOf(item) === "미정" ? "" : decisionOf(item) }),
+        el("td", {}, decisionOf(item) === "미정" ? "" : el("span", { class: `dec ${DEC_CLASS[decisionOf(item)] || ""}`, text: decisionOf(item) })),
         el("td", { text: item.saleDate ? `${item.saleDate} (D-${dday(item.saleDate)})` : "" }),
         el("td", { class: "links" }, itemLinks(item)),
       );

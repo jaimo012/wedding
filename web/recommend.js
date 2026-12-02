@@ -10,6 +10,8 @@
   const PICK = "검토", HOLD = "보류", DROP = "제외";
   const DECISIONS = [[PICK, `${PICK} 대상`], [HOLD, HOLD], [DROP, DROP]];
   const LEGACY_STATE = { "탈락": DROP };
+  const DEC_CLASS = { [PICK]: "pick", [HOLD]: "hold", [DROP]: "drop" }; // 내 판단 색(검토 초록·보류 주황·제외 빨강)
+  const FAV_KEY = "wd.fav.v1"; // 후보 보드의 ★관심과 같은 저장소 — '검토'를 고르면 관심에도 넣는다(2026-12-02 알파)
   const REASONS = ["가격", "면적·구조", "층·엘베", "1층 용도(상가·식당)", "언덕·경사", "노후·하자", "구역·단계", "역·교통", "세입자·입주일", "권리관계", "주변 환경", "기타"];
   const VERDICT_CLASS = { "추천": "good", "조건부": "warn", "보류": "bad", "확인 필요": "mute" };
 
@@ -137,7 +139,7 @@
           el("strong", { text: post.title }),
           el("span", { class: `progress ${done >= post.cards.length ? "done" : ""}`, text: `피드백 ${done}/${post.cards.length}` }),
         ]),
-        post.notice ? el("p", { class: "post-notice", text: post.notice.replace(/\s*\n\s*/g, " ") }) : null,
+        post.notice ? el("p", { class: "post-notice", text: post.notice.replace(/^\s*- /gm, "· ").replace(/\s*\n\s*/g, " ") }) : null,
         el("p", { class: "post-meta", text: `매물 ${post.cards.length}건 · 추천 ${good}건${post.cards[0] ? ` · 1순위 ${post.cards[0].title}` : ""}` }),
       ])));
     }
@@ -163,6 +165,10 @@
           const next = { ...(review[card.id] || { reasons: [] }), state: entry.state === value ? "" : value, at: todayText() };
           if (!next.state && !(next.reasons || []).length) delete review[card.id]; else review[card.id] = next;
           save(STORE.review, review);
+          if (next.state === PICK) {
+            const fav = load(FAV_KEY, {});
+            if (!fav[card.id]) { fav[card.id] = { at: todayText(), title: card.title }; save(FAV_KEY, fav); toast("검토 대상 — ★관심에도 넣었어"); }
+          }
           queueSync(card.id);
           box.replaceWith(feedbackBox(card));
         },
@@ -206,6 +212,29 @@
       } }),
     ]);
   }
+  /** Chatty 글을 개조식으로 — 줄마다 나눠 '- ' 줄은 글머리표, '  - ' 는 한 단계 들여쓴 글머리표, 그 밖의 줄은 굵은 소제목. */
+  function richText(text) {
+    const lines = String(text || "").split(/\n/).map((line) => line.replace(/\s+$/, "")).filter((line) => line.trim());
+    if (lines.length <= 1 && !/^\s*- /.test(lines[0] || "")) return el("p", { text: (lines[0] || "").trim() });
+    const box = el("div", { class: "rich" });
+    let list = null, sub = null;
+    for (const line of lines) {
+      const deep = /^\s{2,}- /.test(line), item = /^\s*- /.test(line);
+      const body = line.replace(/^\s*- /, "").trim();
+      if (deep && list) {
+        if (!sub) { sub = el("ul"); list.lastElementChild?.append(sub); }
+        sub.append(el("li", { text: body }));
+      } else if (item) {
+        if (!list) { list = el("ul"); box.append(list); }
+        sub = null;
+        list.append(el("li", { text: body }));
+      } else {
+        list = null; sub = null;
+        box.append(el("p", { class: "rich-head", text: body }));
+      }
+    }
+    return box;
+  }
   const won = (manwon) => (manwon ? `${Math.round(manwon).toLocaleString("ko-KR")}만` : "—");
 
   /* ---------- 추천 종합 표(글 맨 위) — 줄을 누르면 그 카드로 ---------- */
@@ -225,7 +254,7 @@
         // 사전검토 같은 경고가 있으면 결론 옆에 '신중' 표시
         el("td", {}, [card.verdict ? el("span", { class: `badge ${VERDICT_CLASS[card.verdict] || "mute"}`, text: card.verdict }) : "—",
           (card.cautions || []).length ? el("span", { class: "badge bad", text: "⚠ 신중" }) : null]),
-        el("td", { text: mine || "—" }),
+        el("td", {}, mine ? el("span", { class: `dec ${DEC_CLASS[mine] || ""}`, text: mine }) : "—"),
       ]);
     });
     return el("div", { class: "summary" }, [
@@ -251,7 +280,7 @@
         el("span", { class: "tier", text: `${card.tier}군` }),
         card.verdict ? el("span", { class: `badge ${VERDICT_CLASS[card.verdict] || "mute"}`, text: card.verdict }) : el("span", { class: "badge mute", text: "결론 전" }),
         card.again > 1 ? el("span", { class: "badge mute", text: `${card.again}번째 추천` }) : null,
-        decided ? el("span", { class: `badge ${decided === DROP ? "bad" : decided === HOLD ? "warn" : "good"}`, text: `내 판단: ${decided}` }) : null,
+        decided ? el("span", { class: `dec ${DEC_CLASS[decided] || ""}`, text: `내 판단: ${decided}` }) : null,
       ]),
       ...(card.cautions || []).map((text) => el("p", { class: "caution", role: "note", text: `⚠ ${text}` })),
       el("h2", { class: "rc-title", text: `${card.title} · ${eok(card.price)}` }),
@@ -273,8 +302,8 @@
         row("가격 분석", card.value?.text),
         row("예산", card.budget === "빠듯" ? "빠듯 — 예산 상한 근처" : "여유"),
       ]),
-      card.memo ? el("div", { class: "memo" }, [el("p", { class: "memo-title", text: "Chatty 조사 메모" }), el("p", { text: card.memo })]) : null,
-      ...(card.answers || []).map((a) => el("div", { class: "memo answer" }, [el("p", { class: "memo-title", text: `Chatty 답변 · ${a.at}` }), el("p", { text: a.text })])),
+      card.memo ? el("div", { class: "memo" }, [el("p", { class: "memo-title", text: "Chatty 조사 메모" }), richText(card.memo)]) : null,
+      ...(card.answers || []).map((a) => el("div", { class: "memo answer" }, [el("p", { class: "memo-title", text: `Chatty 답변 · ${a.at}` }), richText(a.text)])),
       section("추천 이유", card.pros, true),
       section("걸리는 점", card.cons, true),
       section("확인할 것", card.checks),
@@ -294,7 +323,7 @@
     $("#back").hidden = false;
     const main = $("#main");
     main.replaceChildren();
-    if (post.notice) main.append(el("div", { class: "notice" }, [el("p", { class: "memo-title", text: "꼭 알아야 할 것" }), el("p", { text: post.notice })]));
+    if (post.notice) main.append(el("div", { class: "notice" }, [el("p", { class: "memo-title", text: "꼭 알아야 할 것" }), richText(post.notice)]));
     main.append(summaryTable(post));
     const grid = el("div", { class: "cards" });
     let tier = null;
