@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from naver_land.move_in import move_in
-from naver_land.recommend_card import render_report
+from naver_land.recommend_card import TIER_NAMES, render_report
+from naver_land.recommend_post import save_post
 from naver_land.recommend_rules import SALE_NO, cash_needed, housing_problem, load_rules, region_tier, sale_rule, score_items
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -117,7 +118,7 @@ def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
     if card["입주"]["입주판정"] == "일정 밖":
         return "입주 일정 밖"
     if card["돈"]["남는현금"] < 0:
-        return "현금 부족(자기자본 초과)"
+        return "현금 부족"
     return ""
 
 
@@ -201,7 +202,8 @@ def main(argv: list[str] | None = None) -> int:
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     out = REPORT_DIR / f"recommend_{today.isoformat()}.md"
     out.write_text(render_report(cards, counts, rules, today), encoding="utf-8")
-    log.info("[추천] %d건 → %s / %s", len(cards), out, dict(counts))
+    post = save_post(cards, counts, today, TIER_NAMES)
+    log.info("[추천] %d건 → %s (비공개 전체판) · %s (게시판 글) / %s", len(cards), out, post, dict(counts))
     return 0
 
 

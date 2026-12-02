@@ -1,0 +1,288 @@
+/* 추천 게시판 — recommend.json(날짜별 추천 글)을 게시판으로 보여 주고, 매물마다 판단·이유·의견을 남긴다.
+   판단·의견은 후보 보드와 같은 저장소(localStorage wd.review.v1 / wd.notes.v1)와 같은 구글 시트에 쌓인다.
+   외부 자료 글자는 모두 textContent 로 넣는다(innerHTML 안 씀). */
+(() => {
+  "use strict";
+
+  const STORE = { review: "wd.review.v1", notes: "wd.notes.v1", sync: "wd.sync.v1" };
+  const FEEDBACK_URL = "https://script.google.com/macros/s/AKfycbykqad3GBN7p0WYdmVQBMWB_G_tcAqiB03GzulpMRhbpfekLQxhEfZMJ5U9SfmDIp9x/exec";
+  const DECISIONS = [["검토", "좋아 · 검토"], ["탈락", "탈락"], ["", "미정"]];
+  const REASONS = ["가격", "면적·구조", "층·엘베", "1층 용도(상가·식당)", "언덕·경사", "노후·하자", "구역·단계", "역·교통", "세입자·입주일", "권리관계", "주변 환경", "기타"];
+  const VERDICT_CLASS = { "추천": "good", "조건부": "warn", "보류": "bad", "확인 필요": "mute" };
+
+  const $ = (sel) => document.querySelector(sel);
+  const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+  const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 저장 공간 없음 */ } };
+  const todayText = () => new Date().toISOString().slice(0, 10);
+  const review = load(STORE.review, {});
+  const notes = load(STORE.notes, {});
+  const sync = load(STORE.sync, { who: "", secret: "", pending: [] });
+  sync.pending = sync.pending || [];
+  let posts = [];
+  let others = {}; // 매물ID → [{who, decision, reasons, note}]
+  const cardIndex = {}; // 매물ID·글ID → 시트에 보낼 기본 정보
+
+  function el(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === "text") node.textContent = value;
+      else if (key === "class") node.className = value;
+      else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? "" : value);
+    }
+    for (const child of [].concat(children)) if (child) node.append(child);
+    return node;
+  }
+  const eok = (manwon) => (manwon ? `${(manwon / 10000).toFixed(2).replace(/\.?0+$/, "")}억` : "?");
+  const safeUrl = (url) => (/^https:\/\/[\w.-]+\//.test(String(url || "")) ? url : "");
+  function toast(text) {
+    const box = $("#toast");
+    box.textContent = text;
+    box.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { box.hidden = true; }, 2200);
+  }
+
+  /* ---------- 구글 시트(후보 보드와 같은 웹 앱) ---------- */
+  const syncReady = () => Boolean(sync.who && sync.secret);
+  async function callSheet(body) {
+    const response = await fetch(FEEDBACK_URL, { method: "POST", body: JSON.stringify({ secret: sync.secret, ...body }) });
+    const result = await response.json();
+    if (!result.ok) throw new Error(result.error || "실패");
+    return result;
+  }
+  function feedbackRow(id) {
+    const base = cardIndex[id] || {};
+    const entry = review[id] || {};
+    return { ...base, id, decision: entry.state || "", reasons: entry.reasons || [], note: notes[id] || "", at: entry.at || todayText() };
+  }
+  function queueSync(id) {
+    if (!sync.pending.includes(id)) sync.pending.push(id);
+    save(STORE.sync, sync);
+    setState(syncReady() ? "저장 대기…" : "이 휴대폰에 저장됨 — 시트 연결하면 Chatty 가 봐");
+    if (!syncReady()) return;
+    clearTimeout(queueSync.timer);
+    queueSync.timer = setTimeout(flushSync, 1000);
+  }
+  async function flushSync() {
+    if (!syncReady() || !sync.pending.length) return;
+    const ids = [...sync.pending];
+    try {
+      await callSheet({ action: "save", who: sync.who, rows: ids.map(feedbackRow) });
+      sync.pending = sync.pending.filter((id) => !ids.includes(id));
+      save(STORE.sync, sync);
+      setState(`시트 저장됨 · ${sync.who}`);
+    } catch {
+      setState("시트 저장 실패 — 다음에 다시 보낼게");
+    }
+  }
+  async function loadOthers() {
+    if (!syncReady()) return;
+    try {
+      const { rows } = await callSheet({ action: "list" });
+      others = {};
+      for (const row of rows || []) if (row.who !== sync.who) (others[row.id] = others[row.id] || []).push(row);
+      setState(`시트 연결됨 · ${sync.who}`);
+      route();
+    } catch {
+      setState("시트 연결 실패 — 비밀 문구 확인");
+    }
+  }
+  async function setupSync() {
+    const who = prompt("이 휴대폰을 쓰는 사람 이름 (예: 알파, 유진)", sync.who || "");
+    if (who === null) return;
+    const secret = prompt("비밀 문구 (Chatty 가 알려 준 것)", "");
+    if (secret === null) return;
+    Object.assign(sync, { who: who.trim().slice(0, 20), secret: secret.trim() });
+    save(STORE.sync, sync);
+    try {
+      await callSheet({ action: "list" });
+      toast(`연결됐어 — ${sync.who} 이름으로 저장할게`);
+      await flushSync();
+      await loadOthers();
+    } catch {
+      toast("연결 실패 — 비밀 문구를 다시 확인해");
+      setState("시트 연결 실패");
+    }
+  }
+  function setState(text) { $("#syncState").textContent = text; }
+
+  /* ---------- 글 목록 ---------- */
+  function decidedCount(post) {
+    return post.cards.filter((c) => review[c.id]?.state || notes[c.id]).length;
+  }
+  function renderList() {
+    $("#pageTitle").textContent = "추천 게시판";
+    $("#back").hidden = true;
+    const main = $("#main");
+    main.replaceChildren();
+    if (!posts.length) { main.append(el("p", { class: "empty", text: "아직 올라온 추천 글이 없어." })); return; }
+    const list = el("ul", { class: "post-list" });
+    for (const post of posts) {
+      const done = decidedCount(post);
+      const good = post.cards.filter((c) => c.verdict === "추천").length;
+      list.append(el("li", {}, el("a", { class: "post-item", href: `#/${post.date}` }, [
+        el("div", { class: "post-head" }, [
+          el("strong", { text: post.title }),
+          el("span", { class: `progress ${done >= post.cards.length ? "done" : ""}`, text: `피드백 ${done}/${post.cards.length}` }),
+        ]),
+        post.notice ? el("p", { class: "post-notice", text: post.notice.replace(/\s*\n\s*/g, " ") }) : null,
+        el("p", { class: "post-meta", text: `매물 ${post.cards.length}건 · 추천 ${good}건${post.cards[0] ? ` · 1순위 ${post.cards[0].title}` : ""}` }),
+      ])));
+    }
+    main.append(list);
+  }
+
+  /* ---------- 글 보기 ---------- */
+  function row(label, value) {
+    return value ? el("div", { class: "kv" }, [el("dt", { text: label }), el("dd", { text: value })]) : null;
+  }
+  function section(title, items, open = false) {
+    if (!items.length) return null;
+    return el("details", { class: "sec", open }, [el("summary", { text: `${title} (${items.length})` }), el("ul", {}, items.map((t) => el("li", { text: t })))]);
+  }
+  function feedbackBox(card) {
+    const entry = review[card.id] || { state: "", reasons: [] };
+    const box = el("div", { class: "fb" });
+    const decisionRow = el("div", { class: "seg", role: "group", "aria-label": "내 판단" });
+    for (const [value, label] of DECISIONS) {
+      decisionRow.append(el("button", {
+        type: "button", class: `seg-btn ${value === "탈락" ? "bad" : value ? "good" : ""}`, "aria-pressed": String((entry.state || "") === value), text: label,
+        onclick: () => {
+          const next = { ...(review[card.id] || { reasons: [] }), state: value, at: todayText() };
+          if (!next.state && !(next.reasons || []).length) delete review[card.id]; else review[card.id] = next;
+          save(STORE.review, review);
+          queueSync(card.id);
+          box.replaceWith(feedbackBox(card));
+        },
+      }));
+    }
+    const chips = el("div", { class: "chips" }, REASONS.map((reason) => el("button", {
+      type: "button", class: "chip", "aria-pressed": String((entry.reasons || []).includes(reason)), text: reason,
+      onclick: () => {
+        const next = { ...(review[card.id] || { state: "" }), at: todayText() };
+        const reasons = new Set(next.reasons || []);
+        if (reasons.has(reason)) reasons.delete(reason); else reasons.add(reason);
+        next.reasons = [...reasons];
+        if (!next.state && !next.reasons.length) delete review[card.id]; else review[card.id] = next;
+        save(STORE.review, review);
+        queueSync(card.id);
+        box.replaceWith(feedbackBox(card));
+      },
+    })));
+    const note = el("textarea", { rows: "3", placeholder: "의견·질문 (질문은 ?로 끝내면 Chatty 가 조사해서 답해)", "aria-label": "의견" });
+    note.value = notes[card.id] || "";
+    note.addEventListener("change", () => {
+      const text = note.value.trim();
+      if (text) notes[card.id] = text; else delete notes[card.id];
+      save(STORE.notes, notes);
+      queueSync(card.id);
+      toast("의견 저장");
+    });
+    const otherLines = (others[card.id] || []).filter((o) => o.decision || o.note).map((o) =>
+      el("p", { class: "other", text: `${o.who}: ${[o.decision, o.reasons, o.note].filter(Boolean).join(" · ")}` }));
+    box.append(el("p", { class: "fb-title", text: "내 피드백" }), decisionRow, el("p", { class: "fb-sub", text: "이유 (여러 개)" }), chips, note, ...otherLines);
+    return box;
+  }
+  function renderCard(card, post) {
+    cardIndex[card.id] = { kind: "villa", title: card.title, region: card.region, price: card.price, areaSqm: Number(card.home.area) || "",
+      floor: card.home.floor, zone: "안", zoneName: card.zone.name, stageClass: card.zone.stage,
+      autoVerdict: `추천 ${post.date} ${card.tier}군 · ${card.verdict || "결론 전"}`, link: card.link, stillListed: true };
+    const h = card.home, b = card.building, p = card.place;
+    const elevator = h.elevator === 0 || h.elevator === "0" ? "없음" : h.elevator ? "있음" : "?";
+    const parking = b.parking === "Y" ? "가능" : b.parking === "N" ? "불가" : "?";
+    const decided = review[card.id]?.state;
+    return el("article", { class: "rcard", id: `c-${card.no}` }, [
+      el("div", { class: "rc-head" }, [
+        el("span", { class: "rank", text: String(card.rank) }),
+        el("span", { class: "tier", text: `${card.tier}군` }),
+        card.verdict ? el("span", { class: `badge ${VERDICT_CLASS[card.verdict] || "mute"}`, text: card.verdict }) : el("span", { class: "badge mute", text: "결론 전" }),
+        card.again > 1 ? el("span", { class: "badge mute", text: `${card.again}번째 추천` }) : null,
+        decided ? el("span", { class: `badge ${decided === "탈락" ? "bad" : "good"}`, text: `내 판단: ${decided}` }) : null,
+      ]),
+      el("h2", { class: "rc-title", text: `${card.title} · ${eok(card.price)}` }),
+      card.line ? el("p", { class: "rc-line", text: card.line }) : null,
+      el("div", { class: "links" }, [
+        safeUrl(card.link) ? el("a", { class: "btn", href: card.link, target: "_blank", rel: "noopener", text: "매물 보기" }) : null,
+        safeUrl(card.roadview) ? el("a", { class: "btn ghost", href: card.roadview, target: "_blank", rel: "noopener", text: "로드뷰" }) : null,
+      ]),
+      el("dl", { class: "facts" }, [
+        row("집", `전용 ${h.area}㎡ · 방 ${h.rooms ?? "?"} · 욕실 ${h.baths ?? "?"} · ${h.dir || "향 ?"} · ${h.floor}층 · 엘베 ${elevator}`),
+        row("건물", `${b.year || "?"}년 · ${b.structure || "구조 ?"} · ${b.households ?? "?"}세대 · 주차 ${parking} · 지분 ${b.share ?? "?"}㎡`),
+        row("위치", `${p.station || "역 ?"} ${p.dist || "?"}m · 역보다 ${p.climb || "?"}m${p.accessNote ? ` · ${p.accessNote}` : ""}`),
+        row("구역", `${card.zone.name || "이름 ?"} · ${card.zone.type || "유형 ?"} · ${card.zone.stage || "단계 ?"}`),
+        row("근거", card.zone.basis),
+        row("매수 제한", `${card.sale.verdict} — ${card.sale.reasons.join(" / ")}`),
+        row("입주", `세입자 ${card.moveIn.tenant} · 입주 가능 ${card.moveIn.when} · ${card.moveIn.verdict}`),
+        row("입주 근거", card.moveIn.basis),
+        row("예산", card.budget === "빠듯" ? "빠듯 — 예산 상한 근처" : "여유"),
+      ]),
+      card.memo ? el("div", { class: "memo" }, [el("p", { class: "memo-title", text: "Chatty 조사 메모" }), el("p", { text: card.memo })]) : null,
+      ...(card.answers || []).map((a) => el("div", { class: "memo answer" }, [el("p", { class: "memo-title", text: `Chatty 답변 · ${a.at}` }), el("p", { text: a.text })])),
+      section("추천 이유", card.pros, true),
+      section("걸리는 점", card.cons, true),
+      section("확인할 것", card.checks),
+      card.sameZone.length ? el("details", { class: "sec" }, [
+        el("summary", { text: `같은 구역 다른 매물 (${card.sameZone.length})` }),
+        el("ul", {}, card.sameZone.map((o) => el("li", {}, safeUrl(o.link)
+          ? el("a", { href: o.link, target: "_blank", rel: "noopener", text: `${eok(o.price)} · 전용 ${o.area}㎡ · ${o.floor}층 · 입주 ${o.when}` })
+          : el("span", { text: `${eok(o.price)} · 전용 ${o.area}㎡` })))),
+      ]) : null,
+      feedbackBox(card),
+    ]);
+  }
+  function renderPost(date, focusNo) {
+    const post = posts.find((p) => p.date === date);
+    if (!post) { renderList(); return; }
+    $("#pageTitle").textContent = post.title;
+    $("#back").hidden = false;
+    const main = $("#main");
+    main.replaceChildren();
+    if (post.notice) main.append(el("div", { class: "notice" }, [el("p", { class: "memo-title", text: "꼭 알아야 할 것" }), el("p", { text: post.notice })]));
+    let tier = null;
+    for (const card of post.cards) {
+      if (card.tier !== tier) {
+        tier = card.tier;
+        main.append(el("h3", { class: "tier-head", text: `${tier}군 — ${(post.tiers || {})[tier] || ""}` }));
+      }
+      main.append(renderCard(card, post));
+    }
+    const postId = `r:${post.date}`;
+    cardIndex[postId] = { kind: "recommend", title: post.title, stillListed: false };
+    const overall = el("textarea", { rows: "3", placeholder: "이번 추천 전체에 대한 의견 (기준·순서·빠진 지역 등) — 다음 추천에 반영해", "aria-label": "추천 전체 의견" });
+    overall.value = notes[postId] || "";
+    overall.addEventListener("change", () => {
+      const text = overall.value.trim();
+      if (text) notes[postId] = text; else delete notes[postId];
+      save(STORE.notes, notes);
+      queueSync(postId);
+      toast("전체 의견 저장");
+    });
+    main.append(el("section", { class: "overall" }, [el("h3", { text: "이번 추천 전체 의견" }), overall]));
+    if (focusNo) requestAnimationFrame(() => document.getElementById(`c-${focusNo}`)?.scrollIntoView({ block: "start" }));
+    else window.scrollTo(0, 0);
+  }
+
+  function route() {
+    const [, date, no] = (location.hash || "#/").split("/");
+    if (date) renderPost(date, no); else renderList();
+  }
+
+  async function start() {
+    $("#syncSetup").addEventListener("click", setupSync);
+    if (syncReady()) setState(`시트 연결 중 · ${sync.who}`);
+    window.addEventListener("hashchange", route);
+    try {
+      const response = await fetch("recommend.json", { cache: "no-cache" });
+      posts = (await response.json()).posts || [];
+    } catch {
+      $("#main").replaceChildren(el("p", { class: "empty", text: "추천 글을 못 불러왔어. 잠시 뒤 새로고침해 줘." }));
+      return;
+    }
+    route();
+    flushSync();
+    loadOthers();
+  }
+  start();
+})();

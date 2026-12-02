@@ -941,7 +941,7 @@
   function refresh() {
     persistUi();
     renderChips();
-    for (const button of document.querySelectorAll(".tab")) button.setAttribute("aria-selected", String(button.dataset.tab === ui.tab));
+    for (const button of document.querySelectorAll(".tab[data-tab]")) button.setAttribute("aria-selected", String(button.dataset.tab === ui.tab));
     for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", String(button.dataset.view === ui.view));
     $('[data-count="all"]').textContent = data.villa.length + data.auction.length;
     $('[data-count="villa"]').textContent = data.villa.length;
@@ -1052,7 +1052,7 @@
   const SWITCH_KEYS = ["onlyNew", "hideFirst", "onlyEarly", "showHidden", "showPending", "showOutside"];
   function bindInputs() {
     // 탭을 바꿔도 지역·구역 선택은 그대로 둔다(매매·경매를 같은 지역으로 비교하려고).
-    for (const button of document.querySelectorAll(".tab")) button.addEventListener("click", () => { ui.tab = button.dataset.tab; refresh(); });
+    for (const button of document.querySelectorAll(".tab[data-tab]")) button.addEventListener("click", () => { ui.tab = button.dataset.tab; refresh(); });
     for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => { ui.view = button.dataset.view; refresh(); });
     $("#qRegion").addEventListener("change", (e) => {
       if (e.target.value === "__multi") return;

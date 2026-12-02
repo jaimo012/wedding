@@ -34,7 +34,7 @@ VILLA_DETAILS = PROJECT_ROOT / "data" / "villa" / "details.json"
 VILLA_JAEGEBAL = PROJECT_ROOT / "data" / "villa" / "jaegebal_zone.json"
 GONE_KEEP_DAYS = 30
 AUCTION_DIR = PROJECT_ROOT / "data" / "auction"
-WEB_FILES = ("index.html", "style.css", "app.js")
+WEB_FILES = ("index.html", "style.css", "app.js", "recommend.html", "recommend.css", "recommend.js")
 SAFE_LINK = re.compile(r"^https://[\w.-]+/")
 
 
@@ -367,16 +367,23 @@ def main() -> int:
     for name in WEB_FILES:
         shutil.copyfile(WEB_DIR / name, SITE_DIR / name)
     # 브라우저·깃허브 캐시 때문에 '새 화면 + 옛 스타일'이 섞이지 않게 파일 내용 해시를 주소에 붙인다(2026-12-01 실제로 섞임)
-    index = (SITE_DIR / "index.html").read_text(encoding="utf-8")
-    for name in ("style.css", "app.js"):
-        digest = hashlib.md5((SITE_DIR / name).read_bytes()).hexdigest()[:8]
-        index = index.replace(f'"{name}"', f'"{name}?v={digest}"')
-    (SITE_DIR / "index.html").write_text(index, encoding="utf-8")
+    for page, assets in (("index.html", ("style.css", "app.js")), ("recommend.html", ("recommend.css", "recommend.js"))):
+        html = (SITE_DIR / page).read_text(encoding="utf-8")
+        for name in assets:
+            digest = hashlib.md5((SITE_DIR / name).read_bytes()).hexdigest()[:8]
+            html = html.replace(f'"{name}"', f'"{name}?v={digest}"')
+        (SITE_DIR / page).write_text(html, encoding="utf-8")
+    # 추천 게시판(2026-12-02 알파): 날짜별 추천 글 — 예산 숫자·지번은 recommend_post 가 이미 뺐고, 여기서 한 번 더 검사한다
+    from naver_land.recommend_post import site_posts
+
+    posts = site_posts()
+    (SITE_DIR / "recommend.json").write_text(json.dumps({"updated": data["updated"], "posts": posts}, ensure_ascii=False,
+                                                        separators=(",", ":")), encoding="utf-8")
     (SITE_DIR / "data.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (SITE_DIR / ".nojekyll").write_text("", encoding="utf-8")
     analyzed = sum(1 for item in villa if item["detail"])
     print(f"[사이트] {SITE_DIR} — 표시 범위 {mode}, 매매 {len(villa)}건(상세 분석 {analyzed}건), 경매 {len(auction)}건, "
-          f"최근 내려간 매매 {len(gone)}건")
+          f"최근 내려간 매매 {len(gone)}건, 추천 글 {len(posts)}개")
     return 0
 
 
