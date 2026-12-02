@@ -134,7 +134,7 @@
     for (const post of posts) {
       const done = decidedCount(post);
       const good = post.cards.filter((c) => c.verdict === "추천").length;
-      list.append(el("li", {}, el("a", { class: "post-item", href: `#/${post.date}` }, [
+      list.append(el("li", {}, el("a", { class: "post-item", href: `#/${post.id || post.date}` }, [
         el("div", { class: "post-head" }, [
           el("strong", { text: post.title }),
           el("span", { class: `progress ${done >= post.cards.length ? "done" : ""}`, text: `피드백 ${done}/${post.cards.length}` }),
@@ -255,7 +255,7 @@
   }
   function postJson(post) {
     return { 날짜: post.date, 제목: post.title, 공지: post.notice, 군: post.tiers, 걸러진매물: post.counts,
-      전체의견: { 내의견: notes[`r:${post.date}`] || "", 다른사람: others[`r:${post.date}`] || [] },
+      전체의견: { 내의견: notes[`r:${post.id || post.date}`] || "", 다른사람: others[`r:${post.id || post.date}`] || [] },
       카드: post.cards.map((card) => cardJson(card, post)), 복사한때: new Date().toISOString() };
   }
   function copyJsonButton(label, build) {
@@ -298,7 +298,7 @@
   function renderCard(card, post) {
     cardIndex[card.id] = { kind: "villa", title: card.title, region: card.region, price: card.price, areaSqm: Number(card.home.area) || "",
       floor: card.home.floor, zone: "안", zoneName: card.zone.name, stageClass: card.zone.stage,
-      autoVerdict: `추천 ${post.date} ${card.tier}군 · ${card.verdict || "결론 전"}`, link: card.link, stillListed: true };
+      autoVerdict: `추천 ${post.id || post.date} ${card.tier}군 · ${card.verdict || "결론 전"}`, link: card.link, stillListed: true };
     const h = card.home, b = card.building, p = card.place;
     const elevator = h.elevator === 0 || h.elevator === "0" ? "없음" : h.elevator ? "있음" : "?";
     const parking = b.parking === "Y" ? "가능" : b.parking === "N" ? "불가" : "?";
@@ -351,7 +351,7 @@
     ]);
   }
   function renderPost(date, focusNo) {
-    const post = posts.find((p) => p.date === date);
+    const post = posts.find((p) => (p.id || p.date) === date);
     if (!post) { renderList(); return; }
     $("#pageTitle").textContent = post.title;
     $("#back").hidden = false;
@@ -370,7 +370,7 @@
       grid.append(renderCard(card, post));
     }
     main.append(grid);
-    const postId = `r:${post.date}`;
+    const postId = `r:${post.id || post.date}`;
     cardIndex[postId] = { kind: "recommend", title: post.title, stillListed: false };
     const overall = el("textarea", { rows: "3", placeholder: "이번 추천 전체에 대한 의견 (기준·순서·빠진 지역 등) — 다음 추천에 반영해", "aria-label": "추천 전체 의견" });
     overall.value = notes[postId] || "";
