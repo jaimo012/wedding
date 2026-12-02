@@ -95,7 +95,8 @@ class LoginWrapTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source, site = Path(folder) / "board_login.json", Path(folder) / "site"
             source.write_text(json.dumps({"v": 1, "salt": "c2FsdA==", "iter": 600000, "token": "dG9r", "set_at": "x"}), encoding="utf-8")
-            with patch.object(publish_site, "LOGIN_SOURCE", source), patch.object(publish_site, "SITE_DIR", site):
+            # 진짜 .env(BOARD_PASSWORD)를 읽지 않게 없는 경로로 막는다
+            with patch.object(publish_site, "LOGIN_SOURCE", source), patch.object(publish_site, "SITE_DIR", site),                     patch.object(publish_site, "ENV_PATH", Path(folder) / "없는.env"):
                 publish_site.write_login()
                 self.assertEqual(set(json.loads((site / "login.json").read_text(encoding="utf-8"))), {"v", "salt", "iter", "token"})
                 source.unlink()

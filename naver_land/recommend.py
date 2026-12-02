@@ -173,7 +173,10 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int],
         if unconfirmed:  # --unconfirmed: 구역이 아직 확인 안 된 매물(재개발닷컴 확인 부탁용 글)
             card["경고"] = [UNCONFIRMED_CAUTION] + card["경고"]
         reason = drop_reason(card, rules)
-        if reason:
+        if reason and only is not None:
+            # Chatty 가 직접 고른 매물(피드백 답변 글 등)은 빼지 않고 이유를 경고로 보여 준다(2026-12-02)
+            card["경고"] = [f"추천 기준에선 빠지는 매물 — {reason}"] + card["경고"]
+        elif reason:
             counts[reason] += 1
             continue
         cards.append(card)
