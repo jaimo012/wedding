@@ -22,7 +22,7 @@ from typing import Any
 from naver_land.move_in import move_in
 from naver_land.price_analysis import analyze, zone_land_medians
 from naver_land.recommend_card import TIER_NAMES, render_report
-from naver_land.recommend_post import save_post
+from naver_land.recommend_post import next_post_id, save_post
 from naver_land.recommend_rules import SALE_NO, cash_needed, cautions, housing_problem, load_rules, region_tier, sale_rule, score_items
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -126,7 +126,8 @@ def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
     return ""
 
 
-def pick(rules: dict[str, Any], today: date, quotas: dict[int, int]) -> tuple[list[dict[str, Any]], Counter]:
+def pick(rules: dict[str, Any], today: date, quotas: dict[int, int],
+         skip_decided: bool = False, only: set[str] | None = None) -> tuple[list[dict[str, Any]], Counter]:
     """후보 파일에서 추천 카드를 뽑는다 → (군마다 quotas 개수만큼, 군 순서·점수 순 카드, 뺀 이유별 개수)."""
     from funnel import latest_decisions, user_dropped_ids, villa_zone
     from naver_land.landuse import pnu_of, signals
@@ -147,10 +148,15 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int]) -> tuple[li
     cards = []
     for row in rows:
         no = str(row.get("매물번호") or "")
+        if only is not None and no not in only:
+            continue  # Chatty 가 조사 뒤 직접 고른 매물만 글로 낼 때(--only)
         detail = details.get(no) or {}
         found = signals((landuse.get(pnu_of(detail)) or {}).get("지정"))
         if f"v:{no}" in dropped or row.get("1차판정") == "탈락":
             counts["내 판단·1차 탈락"] += 1
+            continue
+        if skip_decided and decisions.get(f"v:{no}"):
+            counts["이미 판단한 매물(검토·보류)"] += 1
             continue
         if villa_zone(no, row, jaegebal, found) != "안":
             counts["구역 '안' 아님(확인 대기 포함)"] += 1
@@ -201,16 +207,26 @@ def main(argv: list[str] | None = None) -> int:
     rules = load_rules()
     parser = argparse.ArgumentParser(description="매물 추천 카드 만들기")
     parser.add_argument("--per-tier", type=int, default=None, help="군마다 이 개수로(안 주면 notes 기준)")
+    parser.add_argument("--quotas", default=None, help="군별 개수 '1군,2군,3군' (예: 3,2,0)")
+    parser.add_argument("--new-post", action="store_true", help="같은 날이라도 새 글로(2026-12-02-2 …)")
+    parser.add_argument("--skip-decided", action="store_true", help="알파가 이미 판단(검토·보류)한 매물은 빼고 새 후보만")
+    parser.add_argument("--title", default=None)
+    parser.add_argument("--only", default=None, help="이 매물번호들만(쉼표) — Chatty 가 조사 뒤 고른 목록으로 글을 낼 때")
     args = parser.parse_args(argv)
     today = date.today()
     quotas = {int(k): int(v) for k, v in (rules.get("군별추천개수") or {"1": 3, "2": 2, "3": 1}).items()}
     if args.per_tier is not None:
         quotas = {tier: args.per_tier for tier in (1, 2, 3)}
-    cards, counts = pick(rules, today, quotas)
+    if args.quotas:
+        quotas = {tier: int(n) for tier, n in zip((1, 2, 3), args.quotas.split(","))}
+    only = set(args.only.split(",")) if args.only else None
+    if only:
+        quotas = {1: 99, 2: 99, 3: 99}
+    cards, counts = pick(rules, today, quotas, args.skip_decided, only)
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     out = REPORT_DIR / f"recommend_{today.isoformat()}.md"
     out.write_text(render_report(cards, counts, rules, today), encoding="utf-8")
-    post = save_post(cards, counts, today, TIER_NAMES)
+    post = save_post(cards, counts, today, TIER_NAMES, next_post_id(today) if args.new_post else None, args.title)
     log.info("[추천] %d건 → %s (비공개 전체판) · %s (게시판 글) / %s", len(cards), out, post, dict(counts))
     return 0
 

@@ -99,9 +99,22 @@ def load_post(day: str) -> dict[str, Any] | None:
         return None
 
 
-def save_post(cards: list[dict[str, Any]], counts: dict[str, int], today: date, tier_names: dict[int, str]) -> Path:
-    """그날 글을 쓴다. 같은 날 다시 돌리면 Chatty 가 채운 칸(결론·한 줄·메모·공지)은 같은 매물에 한해 그대로 둔다."""
+def next_post_id(today: date) -> str:
+    """같은 날 새 글 ID — 첫 글은 날짜(2026-12-02), 그다음은 2026-12-02-2, -3 …"""
     day = today.isoformat()
+    if not post_path(day).exists():
+        return day
+    number = 2
+    while post_path(f"{day}-{number}").exists():
+        number += 1
+    return f"{day}-{number}"
+
+
+def save_post(cards: list[dict[str, Any]], counts: dict[str, int], today: date, tier_names: dict[int, str],
+              post_id: str | None = None, title: str | None = None) -> Path:
+    """글을 쓴다(post_id 없으면 그날 날짜). 같은 글을 다시 돌리면 Chatty 가 채운 칸(결론·한 줄·메모·공지)은
+    같은 매물에 한해 그대로 둔다."""
+    day = post_id or today.isoformat()
     previous = load_post(day) or {}
     filled = {c["id"]: c for c in previous.get("cards", [])}
     public = [card_to_public(card, rank) for rank, card in enumerate(cards, start=1)]
@@ -109,7 +122,8 @@ def save_post(cards: list[dict[str, Any]], counts: dict[str, int], today: date, 
         old = filled.get(card["id"]) or {}
         card.update({k: old.get(k, "") for k in ("verdict", "line", "memo")})
         card["answers"] = old.get("answers", [])
-    post = {"date": day, "title": f"{day} 매물 추천", "notice": previous.get("notice", ""),
+    post = {"id": day, "date": today.isoformat(), "title": title or previous.get("title") or f"{day} 매물 추천",
+            "notice": previous.get("notice", ""),
             "tiers": {str(k): v for k, v in tier_names.items()}, "counts": dict(counts), "cards": public}
     POSTS_DIR.mkdir(parents=True, exist_ok=True)
     path = post_path(day)
@@ -150,6 +164,12 @@ def fill(day: str, notice: str | None = None, no: str | None = None, verdict: st
     return []
 
 
+def _post_order(path: Path) -> tuple[str, int]:
+    """글 순서: 날짜, 그다음 같은 날 번호(-2, -3 …)."""
+    stem = path.stem
+    return (stem[:10], int(stem[11:]) if len(stem) > 11 and stem[11:].isdigit() else 1)
+
+
 def site_posts(posts_dir: Path = POSTS_DIR, addresses: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """사이트용 글 목록(최신 글 먼저). 검사용 칸(_lot)을 지우고, 공개 검사에 걸린 글자는 가린다.
     같은 매물이 이전 글에도 나왔으면 'again'(몇 번째 추천인지)을 붙인다.
@@ -157,7 +177,7 @@ def site_posts(posts_dir: Path = POSTS_DIR, addresses: dict[str, str] | None = N
     from naver_land.site_vault import full_address
 
     posts = []
-    for path in sorted(posts_dir.glob("????-??-??.json")):
+    for path in sorted(posts_dir.glob("????-??-??*.json"), key=_post_order):
         try:
             posts.append(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, json.JSONDecodeError) as error:
@@ -193,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="추천 게시판 글에 Chatty 칸 채우기")
     sub = parser.add_subparsers(dest="command", required=True)
     filler = sub.add_parser("fill")
-    filler.add_argument("--date", default=date.today().isoformat())
+    filler.add_argument("--date", default=date.today().isoformat(), help="글 ID(날짜, 같은 날 두 번째 글은 2026-12-02-2)")
     filler.add_argument("--notice")
     filler.add_argument("--card")
     filler.add_argument("--verdict", choices=VERDICTS)
