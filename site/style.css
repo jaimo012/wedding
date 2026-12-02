@@ -285,3 +285,9 @@ dialog.image-viewer::backdrop { background: rgba(5, 8, 20, .8); }
 .addr-copy { flex: none; min-height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--accent); background: var(--accent-soft);
   color: var(--accent); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .detail .addr { margin: 8px 0; }
+
+/* 내 판단 — 꽉 찬 색으로(검토 초록 · 보류 주황 · 제외 빨강) */
+.dec { display: inline-block; font-size: 12px; font-weight: 800; padding: 2px 9px; border-radius: 99px; color: #fff; background: var(--mute); }
+.dec.pick { background: var(--good); }
+.dec.hold { background: var(--warn); }
+.dec.drop { background: var(--bad); }

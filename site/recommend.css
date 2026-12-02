@@ -136,3 +136,15 @@ textarea { width: 100%; margin-top: 10px; font: inherit; font-size: 16px; color:
 .caution { margin: 10px 0 2px; padding: 10px 12px; border-radius: 12px; font-size: 14px; font-weight: 700; line-height: 1.5;
   color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent); }
 .summary td .badge + .badge { margin-left: 4px; }
+
+/* 내 판단 — 꽉 찬 색으로(검토 초록 · 보류 주황 · 제외 빨강) */
+.dec { display: inline-block; font-size: 12px; font-weight: 800; padding: 3px 10px; border-radius: 99px; color: #fff; background: var(--mute); }
+.dec.pick { background: var(--good); }
+.dec.hold { background: var(--warn); }
+.dec.drop { background: var(--bad); }
+/* 개조식 글 */
+.rich p { margin: 6px 0 2px; }
+.rich .rich-head { font-weight: 800; }
+.rich ul { margin: 2px 0 6px; padding-left: 18px; }
+.rich ul ul { margin: 2px 0; }
+.rich li { margin: 3px 0; }
