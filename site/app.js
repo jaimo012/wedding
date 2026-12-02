@@ -6,7 +6,10 @@
   const STORE = { fav: "wd.fav.v1", hidden: "wd.hidden.v1", notes: "wd.notes.v1", ui: "wd.ui.v1", review: "wd.review.v1", sync: "wd.sync.v1" };
   const ZONE_ORDER = ["안", "경계", "초기구역 같은 동", "재개발닷컴 확인", "밖"];
   const VERDICT_ORDER = ["통과", "권리확인", "보류"];
-  const DECISIONS = ["미정", "검토", "탈락"];
+  // 내 판단 3단계(2026-12-02 알파): 검토 대상 / 보류(목록에 남김) / 제외(정말 뺌). 이름은 여기 세 값만 바꾼다. 예전 "탈락"은 "제외"로 읽는다.
+  const PICK = "검토", HOLD = "보류", DROP = "제외";
+  const DECISIONS = ["미정", PICK, HOLD, DROP];
+  const LEGACY_STATE = { "탈락": DROP };
   const REASONS = ["가격", "면적·구조", "층·엘베", "1층 용도(상가·식당)", "언덕·경사", "노후·하자", "구역·단계", "역·교통", "세입자·입주일", "권리관계", "주변 환경", "기타"];
   const DAY_MS = 86400000;
   const PAGE_SIZE = 60; // 한 번에 그리는 개수 — 수천 건을 한꺼번에 그리면 휴대폰이 느려진다
@@ -31,14 +34,17 @@
   // 예전 '숨기기'는 '탈락'으로 옮긴다.
   const legacyHidden = load(STORE.hidden, {});
   if (Object.keys(legacyHidden).length) {
-    for (const [id, at] of Object.entries(legacyHidden)) if (!review[id]) review[id] = { state: "탈락", reasons: [], at: typeof at === "string" ? at : todayText() };
+    for (const [id, at] of Object.entries(legacyHidden)) if (!review[id]) review[id] = { state: DROP, reasons: [], at: typeof at === "string" ? at : todayText() };
     save(STORE.review, review);
     try { localStorage.removeItem(STORE.hidden); } catch { /* 무시 */ }
   }
+  for (const entry of Object.values(review)) if (LEGACY_STATE[entry.state]) entry.state = LEGACY_STATE[entry.state];
+  save(STORE.review, review);
   const defaults = { tab: "villa", q: "", regions: [], zoneNames: [], zones: [], verdicts: [], reviews: [], priceMin: "", priceMax: "",
     areaMin: "", areaMax: "", priceBand: "", areaBand: "", ddayMax: "", onlyNew: false, hideFirst: false, onlyEarly: false,
     showHidden: false, showPending: false, showOutside: false, details: [], sort: "smart", view: "card" };
   const ui = Object.assign({}, defaults, load(STORE.ui, {}));
+  ui.reviews = (ui.reviews || []).map((d) => LEGACY_STATE[d] || d);
   for (const key of ["regions", "zoneNames", "zones", "verdicts", "reviews", "details"]) ui[key] = Array.isArray(ui[key]) ? [...ui[key]] : [];
   const DETAIL_ORDER = ["통과", "확인", "탈락", "분석 전"];
   let data = { villa: [], auction: [], gone: [], today: "", updated: "" };
@@ -79,7 +85,7 @@
   function persistUi() { save(STORE.ui, ui); }
   const shortRegion = (region) => String(region || "").replace(/^(서울시|서울특별시|경기도)\s*/, "");
   const decisionOf = (item) => review[item.id]?.state || "미정";
-  const isDropped = (item) => decisionOf(item) === "탈락";
+  const isDropped = (item) => decisionOf(item) === DROP;
   // 상세 분석: 매매 = 네이버 상세(엘베·연식·입주·세입자·대출 막힘), 경매 = 문서 분석(준비 중 — item.analysis).
   const analysisOf = (item) => (item.kind === "villa" ? item.detail : item.analysis) || null;
   const detailStatusOf = (item) => analysisOf(item)?.status || "분석 전";
@@ -178,7 +184,7 @@
   }
   function matches(item) {
     const decision = decisionOf(item);
-    if (decision === "탈락" && !ui.showHidden && ui.tab !== "fav" && !ui.reviews.includes("탈락")) return false;
+    if (decision === DROP && !ui.showHidden && ui.tab !== "fav" && !ui.reviews.includes(DROP)) return false;
     if (ui.reviews.length && !ui.reviews.includes(decision)) return false;
     // 기본은 '상세 분석이 끝난 것'만. 분석 전·상세 탈락은 스위치나 칩으로 고를 때만 보인다(관심 탭은 다 보인다).
     const status = detailStatusOf(item);
@@ -336,7 +342,7 @@
     ].filter(Boolean));
   }
 
-  /* ---------- 판단(검토·탈락)·의견 ---------- */
+  /* ---------- 판단(검토·보류·제외)·의견 ---------- */
   function setDecision(item, state) {
     const entry = review[item.id] || { reasons: [] };
     if (!state || entry.state === state) entry.state = ""; else entry.state = state;
@@ -344,7 +350,8 @@
     if (!entry.state && !(entry.reasons || []).length) delete review[item.id]; else review[item.id] = entry;
     save(STORE.review, review);
     queueSync(item.id);
-    toast(entry.state === "탈락" ? "탈락으로 뺐어 — 필터 '탈락한 것도 보기'로 다시 볼 수 있어" : entry.state === "검토" ? "검토할 것으로 표시했어" : "판단을 지웠어");
+    toast(entry.state === DROP ? "제외했어 — 필터 '내가 제외한 것도 보기'로 다시 볼 수 있어" : entry.state === PICK ? "검토 대상으로 표시했어"
+      : entry.state === HOLD ? "보류 — 목록에 남겨 둘게" : "판단을 지웠어");
   }
   function toggleReason(item, reason) {
     const entry = review[item.id] || { state: "", reasons: [] };
@@ -358,7 +365,7 @@
   function decisionBadge(item) {
     const state = decisionOf(item);
     if (state === "미정") return null;
-    return el("span", { class: `badge ${state === "탈락" ? "bad" : "pick"}`, text: state === "탈락" ? "내 판단: 탈락" : "내 판단: 검토" });
+    return el("span", { class: `badge ${state === DROP ? "bad" : state === HOLD ? "hold" : "pick"}`, text: `내 판단: ${state}` });
   }
   function feedbackRow(id) {
     const item = findItem(id) || {}, entry = review[id] || {};
@@ -497,8 +504,7 @@
     return el("div", { class: "links" },
       itemLinks(item),
       el("button", { type: "button", class: "detail-btn", text: "상세", onclick: () => openDetail(item) }),
-      el("button", { type: "button", "aria-pressed": String(state === "검토"), text: "검토", onclick: () => { setDecision(item, "검토"); refresh(); } }),
-      el("button", { type: "button", "aria-pressed": String(state === "탈락"), text: "탈락", onclick: () => { setDecision(item, "탈락"); refresh(); } }));
+      ...[PICK, HOLD, DROP].map((d) => el("button", { type: "button", "aria-pressed": String(state === d), text: d, onclick: () => { setDecision(item, d); refresh(); } })));
   }
   function starButton(item, mini = false) {
     const on = Boolean(fav[item.id]);
@@ -635,7 +641,7 @@
   function reviewSection(item) {
     const entry = review[item.id] || { state: "", reasons: [] };
     const stateButton = (state) => el("button", {
-      class: `seg${entry.state === state ? " on" : ""}${state === "탈락" ? " drop" : ""}`, type: "button", "aria-pressed": String(entry.state === state),
+      class: `seg${entry.state === state ? " on" : ""}${state === DROP ? " drop" : ""}`, type: "button", "aria-pressed": String(entry.state === state),
       onclick: () => { setDecision(item, state); refresh(); renderDetail(); },
     }, state);
     const reasons = el("div", { class: "chips" }, REASONS.map((reason) => el("button", {
@@ -644,7 +650,7 @@
     }, reason)));
     const status = el("span", { class: "save-state", text: notes[item.id] ? "저장돼 있어" : "" });
     let timer;
-    const area = el("textarea", { rows: "4", placeholder: "왜 검토·탈락인지, 임장·통화 메모… (예: 골목 경사 심함, 1층 노래방)" });
+    const area = el("textarea", { rows: "4", placeholder: "왜 검토·보류·제외인지, 임장·통화 메모… (예: 골목 경사 심함, 1층 노래방)" });
     area.value = notes[item.id] || "";
     area.addEventListener("input", () => {
       status.textContent = "저장 중…";
@@ -660,7 +666,7 @@
     });
     return section("내 판단",
       othersLine(item),
-      el("div", { class: "segs", role: "group", "aria-label": "판단" }, stateButton("검토"), stateButton("탈락")),
+      el("div", { class: "segs", role: "group", "aria-label": "판단" }, stateButton(PICK), stateButton(HOLD), stateButton(DROP)),
       el("p", { class: "hint", text: "이유(여러 개 가능)" }), reasons,
       el("p", { class: "hint" }, "의견 ", status), area);
   }
@@ -959,7 +965,7 @@
     $("#resultLine").textContent = `${shown.length}건 표시 / 전체 ${base.length}건` +
       `${outsideCount ? ` · 구역 밖 ${outsideCount}건 숨김` : ""}${pendingCount ? ` · 분석 전 ${pendingCount}건 숨김` : ""}` +
       `${detailDropped ? ` · 분석 탈락 ${detailDropped}건 숨김` : ""}` +
-      `${dropped && !ui.showHidden && !ui.reviews.includes("탈락") && ui.tab !== "fav" ? ` · 내 판단 탈락 ${dropped}건 제외` : ""}`;
+      `${dropped && !ui.showHidden && !ui.reviews.includes(DROP) && ui.tab !== "fav" ? ` · 내가 제외한 ${dropped}건 숨김` : ""}`;
     const list = $("#list");
     const filterKey = JSON.stringify([ui.tab, ui.q, ui.regions, ui.zoneNames, ui.zones, ui.verdicts, ui.reviews, ui.details, ui.priceMin, ui.priceMax,
       ui.areaMin, ui.areaMax, ui.priceBand, ui.areaBand, ui.ddayMax, ui.onlyNew, ui.hideFirst, ui.onlyEarly, ui.showHidden, ui.showPending]);

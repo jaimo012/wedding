@@ -6,7 +6,10 @@
 
   const STORE = { review: "wd.review.v1", notes: "wd.notes.v1", sync: "wd.sync.v1" };
   const FEEDBACK_URL = "https://script.google.com/macros/s/AKfycbykqad3GBN7p0WYdmVQBMWB_G_tcAqiB03GzulpMRhbpfekLQxhEfZMJ5U9SfmDIp9x/exec";
-  const DECISIONS = [["검토", "좋아 · 검토"], ["탈락", "탈락"], ["", "미정"]];
+  // 내 판단 3단계(2026-12-02 알파) — 후보 보드(app.js)와 같은 값. 이미 고른 걸 다시 누르면 지운다. 예전 "탈락"은 "제외".
+  const PICK = "검토", HOLD = "보류", DROP = "제외";
+  const DECISIONS = [[PICK, `${PICK} 대상`], [HOLD, HOLD], [DROP, DROP]];
+  const LEGACY_STATE = { "탈락": DROP };
   const REASONS = ["가격", "면적·구조", "층·엘베", "1층 용도(상가·식당)", "언덕·경사", "노후·하자", "구역·단계", "역·교통", "세입자·입주일", "권리관계", "주변 환경", "기타"];
   const VERDICT_CLASS = { "추천": "good", "조건부": "warn", "보류": "bad", "확인 필요": "mute" };
 
@@ -15,6 +18,7 @@
   const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 저장 공간 없음 */ } };
   const todayText = () => new Date().toISOString().slice(0, 10);
   const review = load(STORE.review, {});
+  for (const entry of Object.values(review)) if (LEGACY_STATE[entry.state]) entry.state = LEGACY_STATE[entry.state];
   const notes = load(STORE.notes, {});
   const sync = load(STORE.sync, { who: "", secret: "", pending: [] });
   sync.pending = sync.pending || [];
@@ -148,9 +152,9 @@
     const decisionRow = el("div", { class: "seg", role: "group", "aria-label": "내 판단" });
     for (const [value, label] of DECISIONS) {
       decisionRow.append(el("button", {
-        type: "button", class: `seg-btn ${value === "탈락" ? "bad" : value ? "good" : ""}`, "aria-pressed": String((entry.state || "") === value), text: label,
+        type: "button", class: `seg-btn ${value === DROP ? "bad" : value === HOLD ? "hold" : "good"}`, "aria-pressed": String((entry.state || "") === value), text: label,
         onclick: () => {
-          const next = { ...(review[card.id] || { reasons: [] }), state: value, at: todayText() };
+          const next = { ...(review[card.id] || { reasons: [] }), state: entry.state === value ? "" : value, at: todayText() };
           if (!next.state && !(next.reasons || []).length) delete review[card.id]; else review[card.id] = next;
           save(STORE.review, review);
           queueSync(card.id);
@@ -199,7 +203,7 @@
         el("span", { class: "tier", text: `${card.tier}군` }),
         card.verdict ? el("span", { class: `badge ${VERDICT_CLASS[card.verdict] || "mute"}`, text: card.verdict }) : el("span", { class: "badge mute", text: "결론 전" }),
         card.again > 1 ? el("span", { class: "badge mute", text: `${card.again}번째 추천` }) : null,
-        decided ? el("span", { class: `badge ${decided === "탈락" ? "bad" : "good"}`, text: `내 판단: ${decided}` }) : null,
+        decided ? el("span", { class: `badge ${decided === DROP ? "bad" : decided === HOLD ? "warn" : "good"}`, text: `내 판단: ${decided}` }) : null,
       ]),
       el("h2", { class: "rc-title", text: `${card.title} · ${eok(card.price)}` }),
       card.line ? el("p", { class: "rc-line", text: card.line }) : null,
