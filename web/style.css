@@ -181,6 +181,7 @@ td button.star-mini[aria-pressed="true"] { color: var(--star); }
 .links button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .links .detail-btn { border-color: var(--accent); color: var(--accent); }
 .badge.pick { background: var(--accent); color: #fff; }
+.badge.hold { background: var(--warn); color: #fff; }
 tr.clickable { cursor: pointer; }
 tr.clickable:hover td { background: var(--accent-soft); }
 td.links { display: table-cell; }

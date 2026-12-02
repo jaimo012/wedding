@@ -42,6 +42,10 @@ def _secret() -> str:
 _FEEDBACK_READ_THIS_RUN = False
 
 
+# 내 판단 3단계(2026-12-02 알파): 검토 / 보류 / 제외. 예전 시트 행의 '탈락'도 제외로 본다.
+DROP_DECISIONS = frozenset({"제외", "탈락"})
+
+
 def latest_decisions(rows: list[dict[str, Any]]) -> dict[str, str]:
     """매물ID → 가장 마지막 판단(같은 매물에 '탈락' 뒤 '검토'를 남기면 '검토'). 'at'(받은 시각) 순서를 따른다."""
     decisions: dict[str, str] = {}
@@ -51,7 +55,7 @@ def latest_decisions(rows: list[dict[str, Any]]) -> dict[str, str]:
 
 
 def user_dropped_ids(refresh: bool = True) -> set[str]:
-    """피드백 시트에서 마지막 판단이 '탈락'인 매물ID('v:번호'·'a:사건키').
+    """피드백 시트에서 마지막 판단이 '제외'(예전 '탈락')인 매물ID('v:번호'·'a:사건키').
     실행마다 한 번 새로 읽는다(2026-12-02: 하루 한 번만 읽어서 아침 이후 남긴 탈락이 하루 종일 빠졌다). 시트가 안 열리면 저장본."""
     global _FEEDBACK_READ_THIS_RUN
     cache = _load(FEEDBACK_CACHE)
@@ -66,7 +70,7 @@ def user_dropped_ids(refresh: bool = True) -> set[str]:
             _FEEDBACK_READ_THIS_RUN = True
         except Exception as error:  # noqa: BLE001 — 시트가 안 열려도 수집은 계속
             log.warning("피드백 시트를 못 읽음 — 저장본으로: %s", error)
-    return {key for key, decision in latest_decisions(cache.get("rows", [])).items() if decision == "탈락"}
+    return {key for key, decision in latest_decisions(cache.get("rows", [])).items() if decision in DROP_DECISIONS}
 
 
 def official_inside(row: dict[str, str]) -> bool:

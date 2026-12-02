@@ -80,11 +80,12 @@ main { max-width: 640px; margin: 0 auto; padding: 12px 12px 24px; }
 .fb { margin-top: 10px; border-top: 2px solid var(--line); padding-top: 10px; }
 .fb-title { margin: 0 0 8px; font-weight: 800; }
 .fb-sub { margin: 10px 0 6px; font-size: 13px; color: var(--mute); }
-.seg { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 6px; }
+.seg { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; }
 .seg-btn { min-height: 46px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
 .seg-btn[aria-pressed="true"] { background: var(--ink); color: var(--card); border-color: var(--ink); }
 .seg-btn.good[aria-pressed="true"] { background: var(--good); border-color: var(--good); color: #fff; }
 .seg-btn.bad[aria-pressed="true"] { background: var(--bad); border-color: var(--bad); color: #fff; }
+.seg-btn.hold[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: #fff; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { min-height: 36px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
 .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
