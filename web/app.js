@@ -149,6 +149,21 @@
       return null;
     }
   }
+  /** 상세 화면 'JSON 복사'(2026-12-02 알파) — 조사 자료 + 잠긴 중개사·설명(풀리면) + 내 판단·의견 + 다른 사람 판단. */
+  async function copyItemJson(item) {
+    const entry = review[item.id] || {};
+    const payload = {
+      주소: addressOf(item).full ? addressOf(item).text : null,
+      매물: item,
+      중개사와설명: item.kind === "villa" ? await privateOf(item) : null,
+      내피드백: { 내판단: entry.state || "", 이유: entry.reasons || [], 의견: notes[item.id] || "", 판단일: entry.at || "", 남긴사람: sync.who || "", 관심: Boolean(fav[item.id]) },
+      다른사람피드백: others[item.id] || [],
+      복사한때: new Date().toISOString(),
+    };
+    const text = JSON.stringify(payload, null, 2);
+    const ok = window.WDVault ? await window.WDVault.copyText(text) : false;
+    toast(ok ? `JSON 복사했어 (${Math.round(text.length / 1000)}천 자)${syncReady() ? "" : " — 시트 연결 전이라 번지·중개사·다른 사람 판단은 빠짐"}` : "복사 실패 — 다시 눌러 줘");
+  }
   function privateSection(item) {
     const box = section("중개사·설명", el("p", { class: "hint", text: syncReady() ? "불러오는 중…" : "중개사 연락처와 설명 글은 '시트 연결'한 기기에서만 보여." }));
     if (!syncReady()) return box;
@@ -748,6 +763,7 @@
       el("h2", { id: "detailTitle", text: isVilla ? (item.title || item.dong) : `${item.caseNo}${item.itemNo ? ` [${item.itemNo}]` : ""}` }),
       el("div", { class: "sub", text: isVilla ? item.region : item.title }),
       addressRow(item),
+      el("div", { class: "json-row" }, el("button", { type: "button", class: "addr-copy", text: "이 매물 JSON 복사", onclick: () => copyItemJson(item) })),
       el("div", { class: "detail-price" },
         el("span", { class: "price", text: priceText(item) }),
         isVilla ? null : el("small", { text: ` 감정 ${manwonLabel(item.appraisal / 10000)} · ${item.ratio ?? "-"}%` }),

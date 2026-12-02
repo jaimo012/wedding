@@ -148,3 +148,6 @@ textarea { width: 100%; margin-top: 10px; font: inherit; font-size: 16px; color:
 .rich ul { margin: 2px 0 6px; padding-left: 18px; }
 .rich ul ul { margin: 2px 0; }
 .rich li { margin: 3px 0; }
+
+/* JSON 복사 버튼 줄 */
+.json-row { display: flex; justify-content: flex-end; margin: 6px 0; }
