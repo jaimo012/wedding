@@ -43,3 +43,30 @@ class PriceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AssignTiersTest(unittest.TestCase):
+    """보드 군 버튼용 군 붙이기(2026-12-02 알파 — 필터 3단 정리)."""
+    RULES = {"지역군": {"1군_서울구": ["송파구"], "3군_서울구": ["은평구"], "서울_기본군": 2, "경기_군": 4,
+                       "역예외": {"역": ["연신내역"], "반경m": 800, "군": 2}}}
+
+    def test_tiers_and_station_exception(self):
+        from unittest.mock import patch
+
+        from publish_site import assign_tiers
+        items = [{"region": "서울시 송파구"}, {"region": "서울시 마포구"}, {"region": "경기도 하남시"},
+                 {"region": "서울시 은평구", "lat": 37.6192, "lng": 126.9211},  # 연신내역 바로 옆 → 2군
+                 {"region": "서울시 은평구", "lat": 37.60, "lng": 126.93}]       # 약 2km → 3군
+        with patch("naver_land.recommend_rules.load_rules", return_value=self.RULES), \
+                patch("naver_land.recommend.tier_station_points", return_value={"연신내역": (37.6192, 126.9211)}):
+            assign_tiers(items)
+        self.assertEqual([item["tier"] for item in items], [1, 2, 4, 2, 3])
+
+    def test_missing_rules_leaves_no_tier(self):
+        from unittest.mock import patch
+
+        from publish_site import assign_tiers
+        items = [{"region": "서울시 송파구"}]
+        with patch("naver_land.recommend_rules.load_rules", side_effect=FileNotFoundError("없음")):
+            assign_tiers(items)
+        self.assertNotIn("tier", items[0])

@@ -99,9 +99,32 @@ body {
 .zone-hint { margin: 0; font-size: 12px; color: var(--mute); }
 .chip.early { border-style: dashed; }
 .chip .x { margin-left: 4px; opacity: .7; }
-.active-zones { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0 10px; font-size: 13px; }
-.active-zones .label { font-weight: 800; }
-.active-zones .zone-sum { color: var(--mute); }
+/* 필터 3단(2026-12-02 알파): 군 버튼 · 상태 한 줄 · 걸린 조건 줄 */
+.tier-btns { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 2px; }
+.tier-btn {
+  font: inherit; font-size: 13px; font-weight: 800; border: 0; background: transparent; color: var(--mute);
+  padding: 6px 10px; border-radius: 9px; cursor: pointer; white-space: nowrap;
+}
+.tier-btn .n { font-weight: 500; margin-left: 3px; font-size: 12px; }
+.tier-btn[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.tier-btn[aria-pressed="true"] .n { color: rgba(255,255,255,.85); }
+.custom-range { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--mute); }
+.custom-range input {
+  width: 64px; font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 5px 6px;
+}
+.toolbar-row.state-row, .toolbar-row.active-bar { padding-top: 0; }
+.row-label { font-size: 13px; font-weight: 700; color: var(--mute); }
+.state-row .chips { flex: 1; }
+.chip.state-chip.out[aria-pressed="true"] { background: color-mix(in srgb, var(--bad) 12%, transparent); border-color: var(--bad); color: var(--bad); }
+.chip.active-tag { font-size: 12px; padding-top: 3px; padding-bottom: 3px; }
+.group-note { font-weight: 500; margin-left: 4px; }
+.region-group { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 6px; }
+.tier-label { flex: 0 0 38px; font-size: 12px; font-weight: 800; color: var(--accent); padding-top: 6px; }
+.region-group .chips { flex: 1; }
+.inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.inline-field input { width: 70px; }
+.out-reason { font-size: 12px; font-weight: 700; color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); border-radius: 8px; padding: 6px 9px; }
+[hidden] { display: none !important; }
 .zone-link {
   font: inherit; font-weight: 700; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer;
   text-align: left; text-decoration: underline dotted; text-underline-offset: 3px;
@@ -269,10 +292,17 @@ dialog.image-viewer::backdrop { background: rgba(5, 8, 20, .8); }
   dialog.detail[open] { animation: slide-up .22s ease; }
   .kv { grid-template-columns: 84px 1fr; }
   .map-canvas { height: calc(100dvh - 260px); }
-  .toolbar-row.quick { flex-wrap: nowrap; }
-  .quick-field { flex: 1 1 0; min-width: 0; }
+  /* 휴대폰: 군 버튼 한 줄 → 가격·전용 반반 → 직접 입력 칸은 그 아래 */
+  .toolbar-row.quick { flex-wrap: wrap; }
+  .tier-btns { flex: 1 1 100%; }
+  .tier-btn { flex: 1; }
+  .quick-field { flex: 1 1 40%; min-width: 0; }
   .quick-field span { display: none; }
   .quick-field select { width: 100%; max-width: none; }
+  .custom-range { order: 5; flex: 1 1 100%; }
+  .custom-range input { flex: 1 1 0; width: auto; min-width: 0; }
+  .state-row .row-label { display: none; }
+  .tabs { max-width: 100%; overflow-x: auto; } /* 탭 줄이 화면 밖으로 밀려 '추천 게시판'이 잘리던 것 */
 }
 @keyframes slide-up { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {

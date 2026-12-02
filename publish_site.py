@@ -5,7 +5,8 @@
 
 공개 원칙(2026-12-01 알파 결정: 공개 저장소·공개 사이트):
 - 매물 자체 정보(지역·가격·면적·층·구역 판정·특수물건 태그·원문 링크)만 싣는다.
-- 개인 조건(예산·대출·통근·직장), 우리 입찰가·상한, Chatty 의견, 우선순위(통근 군)는 싣지 않는다.
+- 개인 조건(예산·대출·통근·직장), 우리 입찰가·상한, Chatty 의견은 싣지 않는다.
+- 지역 군(1~4군)은 2026-12-02 알파 결정으로 싣는다(추천 게시판에 이미 공개, 보드의 군 버튼용).
 
 실행: .venv\\Scripts\\python.exe publish_site.py
 """
@@ -352,6 +353,28 @@ def auction_item(row: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def assign_tiers(items: list[dict[str, Any]]) -> None:
+    """매물마다 지역 군(1~4군)을 붙인다 — 보드 맨 위 군 버튼용(2026-12-02 알파).
+
+    군 기준(구 목록·역 예외)은 notes/recommend_rules.json 에 있다. 파일이 없으면 군 없이 둔다(버튼이 숨는다).
+    """
+    from naver_land.recommend_rules import load_rules, region_tier
+
+    try:
+        rules = load_rules()
+    except (FileNotFoundError, json.JSONDecodeError) as error:
+        print(f"[알림] 군 기준을 못 읽음({error}) — 군 버튼 없이 만든다")
+        return
+    from naver_land.early_list import distance_m
+    from naver_land.recommend import tier_station_points
+
+    points = tier_station_points(rules)
+    for item in items:
+        lat, lng = item.get("lat"), item.get("lng")
+        dists = {name: distance_m(lat, lng, *point) for name, point in points.items()} if lat and lng else {}
+        item["tier"] = region_tier(item.get("region", ""), rules, dists)
+
+
 def main() -> int:
     """site/ 를 만든다. web/ 화면 파일이 없으면 1."""
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
@@ -401,6 +424,7 @@ def main() -> int:
     gone = [g for g in gone_villa_items(VILLA_STATE, date.today()) if g["id"] not in live_ids]
     if mode == "sample":
         gone = [g for g in gone if g["id"].split(":", 1)[1] in villa_ids]
+    assign_tiers([*villa, *auction, *gone])
     # 매물 지번은 공개로 싣지 않는다 — '시트 연결'한 브라우저만 풀리게 잠근다(naver_land.site_vault, 경매 주소는 법원 공개라 그대로)
     secret = feedback_secret()
     sealer = Sealer(secret) if secret else None
