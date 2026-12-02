@@ -102,13 +102,19 @@
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
+      // 대체 방식: 아이폰·카톡 안 브라우저는 readonly 칸을 선택하지 못해서 편집 가능한 칸 + 범위 선택으로 복사한다
       const area = document.createElement("textarea");
       area.value = text;
-      area.setAttribute("readonly", "");
+      area.contentEditable = "true";
       area.style.position = "fixed";
+      area.style.top = "0";
+      area.style.left = "0";
       area.style.opacity = "0";
+      area.style.fontSize = "16px"; // 아이폰이 확대하지 않게
       document.body.append(area);
+      area.focus();
       area.select();
+      area.setSelectionRange(0, text.length);
       let ok = false;
       try { ok = document.execCommand("copy"); } catch { ok = false; }
       area.remove();
