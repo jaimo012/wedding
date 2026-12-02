@@ -222,7 +222,9 @@
         el("td", { text: `${(card.place.station || "").replace(/역.*/, "역")} ${card.place.dist || "?"}m` }),
         el("td", { text: [card.zone.type.split(" / ")[0], card.zone.stage.split(" / ").pop()].filter(Boolean).join(" · ") }),
         el("td", { text: card.moveIn.when }),
-        el("td", {}, card.verdict ? el("span", { class: `badge ${VERDICT_CLASS[card.verdict] || "mute"}`, text: card.verdict }) : "—"),
+        // 사전검토 같은 경고가 있으면 결론 옆에 '신중' 표시
+        el("td", {}, [card.verdict ? el("span", { class: `badge ${VERDICT_CLASS[card.verdict] || "mute"}`, text: card.verdict }) : "—",
+          (card.cautions || []).length ? el("span", { class: "badge bad", text: "⚠ 신중" }) : null]),
         el("td", { text: mine || "—" }),
       ]);
     });
@@ -251,6 +253,7 @@
         card.again > 1 ? el("span", { class: "badge mute", text: `${card.again}번째 추천` }) : null,
         decided ? el("span", { class: `badge ${decided === DROP ? "bad" : decided === HOLD ? "warn" : "good"}`, text: `내 판단: ${decided}` }) : null,
       ]),
+      ...(card.cautions || []).map((text) => el("p", { class: "caution", role: "note", text: `⚠ ${text}` })),
       el("h2", { class: "rc-title", text: `${card.title} · ${eok(card.price)}` }),
       addressLine(card.id, `${card.region} ${card.title.split(" ").pop()}`.replace("서울시", "서울특별시")),
       card.line ? el("p", { class: "rc-line", text: card.line }) : null,

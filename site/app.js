@@ -130,6 +130,35 @@
     if (addresses[item.id]) return { text: addresses[item.id], full: true };
     return { text: `${region} ${item.dong || ""}`.trim(), full: false };
   }
+  // 중개사 연락처·설명 글은 잠긴 조각 파일(private/NN.json)에 있다 — 상세를 열 때 그 조각만 받아 비밀 문구로 푼다.
+  const shardCache = {};
+  const shardOf = (id) => (String(id).replace(/\D/g, "").slice(-2) || "00").padStart(2, "0");
+  async function privateOf(item) {
+    if (!syncReady() || !data.privateShards || !window.WDVault) return null;
+    const name = shardOf(item.id);
+    try {
+      shardCache[name] = shardCache[name] || fetch(`private/${name}.json`, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : {}));
+      const token = (await shardCache[name])[item.id];
+      const text = token ? await window.WDVault.openToken(data.vault, sync.secret, token) : null;
+      return text ? JSON.parse(text) : null;
+    } catch {
+      return null;
+    }
+  }
+  function privateSection(item) {
+    const box = section("중개사·설명", el("p", { class: "hint", text: syncReady() ? "불러오는 중…" : "중개사 연락처와 설명 글은 '시트 연결'한 기기에서만 보여." }));
+    if (!syncReady()) return box;
+    privateOf(item).then((p) => {
+      const parts = p ? [kv([
+        ["사무소", p.realtor || ""], ["대표", p.realtorCeo || ""],
+        ["전화", p.realtorPhone ? p.realtorPhone.split(" / ").flatMap((phone, i) => [i ? " / " : null,
+          el("a", { href: `tel:${phone.replace(/[^0-9+]/g, "")}`, text: phone })]) : ""],
+        ["주소", p.realtorAddress || ""], ["등록번호", p.realtorRegNo || ""],
+      ]), p.description ? el("div", { class: "desc", text: p.description }) : null] : [el("p", { class: "hint", text: "이 매물은 잠긴 중개사 정보가 없어." })];
+      box.replaceChildren(el("h3", { text: "중개사·설명" }), ...parts.filter(Boolean));
+    });
+    return box;
+  }
   function addressRow(item) {
     const { text, full } = addressOf(item);
     if (!text) return null;
@@ -564,7 +593,6 @@
       d.moveIn ? el("div", {}, el("span", { text: "입주 " }), d.moveIn) : null,
       d.rooms ? el("div", {}, el("span", { text: "방 " }), `${d.rooms}${d.baths ? `·욕실 ${d.baths}` : ""}`) : null,
       d.landShareSqm ? el("div", {}, el("span", { text: "대지지분 " }), `${d.landShareSqm}㎡`) : null,
-      d.realtor ? el("div", {}, el("span", { text: "중개 " }), d.realtor) : null,
     ) : null;
     return [
       el("div", { class: "card-top" }, topBadges(item)),
@@ -573,6 +601,8 @@
       el("div", { class: "price" }, priceText(item)),
       (item.priceHistory || []).length > 1 ? el("div", { class: "reason", text: `가격 이력 ${historyLine(item)}` }) : null,
       item.value?.land || item.value?.area ? el("div", { class: "reason", text: item.value.text }) : null,
+      /사전검토/.test(`${item.zoneName || ""} ${item.zoneType || ""} ${item.zoneStage || ""}`)
+        ? el("div", { class: "note warn-note", text: "⚠ 사전검토 단계 — 구역 경계·사업 방식이 아직 안 정해졌어. 경계가 바뀌거나 사업이 멈출 수 있어 신중히." }) : null,
       facts, detailFacts, zoneLine,
       d?.drops?.length ? el("div", { class: "note warn-note", text: `상세 탈락: ${d.drops.join(" · ")}` }) : null,
       item.roadview ? el("div", { class: `reason${item.roadview.grade === "좋음" ? " good-text" : ""}`, text: `로드뷰 ${item.roadview.grade}: ${item.roadview.note}` }) : null,
@@ -732,7 +762,7 @@
           ["주차", [d.parkingCount !== undefined ? `${d.parkingCount}대` : "", d.parking === "N" ? "주차 불가" : d.parking === "Y" ? "주차 가능" : ""].filter(Boolean).join(" · ")],
           ["방·욕실", d.rooms ? `방 ${d.rooms} · 욕실 ${d.baths ?? "-"}` : ""], ["역까지", d.subwayMin ? `도보 ${d.subwayMin}분` : ""],
           ["입주", [d.moveIn, d.moveInTalk].filter(Boolean).join(" · ")], ["대지지분", d.landShareSqm ? `${d.landShareSqm}㎡ (${(d.landShareSqm / 3.3058).toFixed(1)}평)` : ""],
-          ["한줄 특징", d.headline], ["중개사 설명", d.description ? el("div", { class: "desc", text: d.description }) : ""],
+          ["한줄 특징", d.headline],
         ])) : section("상세 분석", el("p", { class: "hint", text: "아직 상세를 못 받은 매물이야 — 매일 새벽 순서대로 분석해." })));
       const rv = item.roadview;
       body.push(section("로드뷰 현황", rv
@@ -740,12 +770,7 @@
           el("b", { text: `${rv.grade || "평가"} ` }), rv.note || "", rv.shot ? ` (촬영 ${rv.shot})` : "")
         : el("p", { class: "hint", text: "아직 로드뷰 평가 전이야 — 상세 통과·구역 안 매물부터 매일 새벽 찍어서 아침에 평가해." }),
         item.lat && item.lng ? el("div", { class: "links" }, el("a", { href: `https://map.kakao.com/link/roadview/${item.lat},${item.lng}`, target: "_blank", rel: "noopener", text: "로드뷰 직접 보기" })) : null));
-      if (d?.realtor) body.push(section("중개사", kv([
-        ["사무소", d.realtor], ["대표", d.realtorCeo],
-        ["전화", d.realtorPhone ? d.realtorPhone.split(" / ").flatMap((phone, i) => [i ? " / " : null,
-          el("a", { href: `tel:${phone.replace(/[^0-9+]/g, "")}`, text: phone })]) : ""],
-        ["주소", d.realtorAddress], ["등록번호", d.realtorRegNo],
-      ])));
+      if (isVilla && d) body.push(privateSection(item));
       body.push(section("가격", kv([
         ["지금", priceText(item)],
         ["처음 본 가격", item.firstPrice ? `${manwonLabel(item.firstPrice)}${item.firstSeen ? ` (${item.firstSeen})` : ""}` : ""],
