@@ -279,31 +279,18 @@
     lines.push("END:VCARD");
     return lines.join("\r\n");
   }
-  /** 안드로이드 주소록 '새 연락처' 화면을 칸을 채운 채로 여는 주소(Intent ACTION_INSERT, ContactsContract.Intents.Insert 칸 이름). */
-  function androidContactUrl(realtor, note = "") {
-    const phones = phonesOf(realtor.realtorPhone);
-    const first = phones.find((p) => p.startsWith("01")) || phones[0] || "";
-    const second = phones.find((p) => p !== first) || "";
-    const typeOf = (phone) => (phone.startsWith("01") ? 2 : 3); // 2 = 휴대폰, 3 = 직장
-    const text = (key, value) => (value ? `S.${key}=${encodeURIComponent(value)};` : "");
-    return "intent:#Intent;action=android.intent.action.INSERT;type=vnd.android.cursor.dir/raw_contact;"
-      + text("name", contactName(realtor))
-      + text("phone", first) + (first ? `i.phone_type=${typeOf(first)};` : "")
-      + text("secondary_phone", second) + (second ? `i.secondary_phone_type=${typeOf(second)};` : "")
-      + text("company", realtor.realtor) + text("postal", realtor.realtorAddress) + text("notes", note) + "end";
-  }
   /**
-   * 주소록에 추가(2026-12-03 알파: "파일 말고 주소록을 열어서 내용을 넣어 줘").
-   * 안드로이드 = 주소록 앱의 새 연락처 화면을 채워서 연다 / 아이폰 = 사파리가 연락처 카드를 띄운다('새로운 연락처 생성' 한 번)
-   * / PC = 연락처 파일로 받는다. 돌려주는 값: "android" | "ios" | "file".
+   * 주소록에 추가(2026-12-03 알파: "주소록 앱을 열어서 저장하는 화면이 나오게").
+   * 웹페이지는 연락처 앱의 '새 연락처' 화면을 직접 열 수 없다 — 크롬·삼성 인터넷은 '웹에서 열어도 된다'고 허락한
+   * 앱 화면만 연다(2026-12-03 갤럭시에서 Intent INSERT 방식이 아무 반응 없음을 확인).
+   * 그래서 연락처 파일(.vcf)을 받게 하고, 갤럭시는 받은 뒤 '열기'를 누르면 삼성 연락처 앱이 저장 화면을 띄운다.
+   * 아이폰은 사파리가 연락처 카드를 바로 띄운다. 돌려주는 값: "android" | "ios" | "file".
    */
   function openContact(realtor, note = "") {
     const agent = navigator.userAgent;
-    if (/Android/i.test(agent)) {
-      location.href = androidContactUrl(realtor, note);
-      return "android";
-    }
-    const url = URL.createObjectURL(new Blob([vcard(realtor, note)], { type: "text/vcard;charset=utf-8" }));
+    // 안드로이드는 .vcf 를 text/x-vcard 로 알아본다(삼성 연락처가 이 종류로 열림)
+    const type = /Android/i.test(agent) ? "text/x-vcard" : "text/vcard;charset=utf-8";
+    const url = URL.createObjectURL(new Blob([vcard(realtor, note)], { type }));
     if (/iPhone|iPad|iPod/i.test(agent)) {
       location.href = url;
       return "ios";
@@ -313,11 +300,11 @@
     link.download = `${contactName(realtor).replace(/[\\/:*?"<>|]/g, "")}.vcf`;
     document.body.append(link);
     link.click();
-    setTimeout(() => { URL.revokeObjectURL(url); link.remove(); }, 1500);
-    return "file";
+    setTimeout(() => { URL.revokeObjectURL(url); link.remove(); }, 4000);
+    return /Android/i.test(agent) ? "android" : "file";
   }
   const CONTACT_TOAST = {
-    android: "주소록을 열었어 — 내용 확인하고 저장만 눌러",
+    android: "화면 아래 '열기'를 누르면 연락처 앱 저장 화면이 떠 — 안 보이면 알림창의 다운로드를 눌러",
     ios: "연락처 카드가 열려 — '새로운 연락처 생성'을 눌러",
     file: "PC라 연락처 파일로 받았어 — 휴대폰에서 누르면 주소록에 바로 넣을 수 있어",
   };
@@ -327,6 +314,6 @@
     return phone ? `sms:${phone.replace(/[^0-9+]/g, "")}${/iPhone|iPad/.test(navigator.userAgent) ? "&" : "?"}body=${encodeURIComponent(body)}` : "";
   }
   if (typeof window !== "undefined") window.WDVault = { openVault, openToken, copyText, login, saveSync, watchLogin, kakaoText, splitMemo,
-    contactName, phonesOf, vcard, openContact, androidContactUrl, CONTACT_TOAST, smsLink };
-  if (typeof module !== "undefined") module.exports = { openVault, openToken, secretFromPassword, androidContactUrl, vcard, contactName };
+    contactName, phonesOf, vcard, openContact, CONTACT_TOAST, smsLink };
+  if (typeof module !== "undefined") module.exports = { openVault, openToken, secretFromPassword, vcard, contactName };
 })();
