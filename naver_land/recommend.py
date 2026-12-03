@@ -197,7 +197,7 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int],
         cards.append(card)
     counts["추천 후보"] = len(cards)
     cards.sort(key=lambda c: (c["군"], -c["점수"], c["가격"]))  # 군 순서 먼저(알파 2026-12-02), 같은 군은 점수 순
-    return by_tier(one_per_zone(cards), quotas), counts
+    return by_tier(one_per_zone(cards, keep_all=only is not None), quotas), counts
 
 
 def by_tier(cards: list[dict[str, Any]], quotas: dict[int, int]) -> list[dict[str, Any]]:
@@ -211,8 +211,14 @@ def by_tier(cards: list[dict[str, Any]], quotas: dict[int, int]) -> list[dict[st
     return out
 
 
-def one_per_zone(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """같은 구역 매물은 점수 가장 높은 1건만 카드로 — 나머지는 그 카드의 '같은구역'(매물번호·가격·점수)에 붙인다."""
+def one_per_zone(cards: list[dict[str, Any]], keep_all: bool = False) -> list[dict[str, Any]]:
+    """같은 구역 매물은 점수 가장 높은 1건만 카드로 — 나머지는 그 카드의 '같은구역'(매물번호·가격·점수)에 붙인다.
+    keep_all: Chatty 가 직접 고른 목록(--only)이면 묶지 않는다 — 같은 구역 매물 여럿을 각자 카드(중개사 문자 칸 포함)로
+    비교하려고 고른 것이라서(2026-12-03 알파 '대조 89 다른 곳 찾아보자')."""
+    if keep_all:
+        for card in cards:
+            card["같은구역"] = []
+        return cards
     best: dict[str, dict[str, Any]] = {}
     out = []
     for card in cards:

@@ -230,6 +230,25 @@ class ZoneFlagsTest(unittest.TestCase):
         self.assertEqual(zone_flags("서울시 중랑구 묵동 모아타운 가로주택정비사업", "묵2동 243-7 일대", "가로주택정비사업 / 모아타운", [])[0], "")
 
 
+class OnePerZoneTest(unittest.TestCase):
+    """같은 구역 묶기 — 자동 추천은 1건만, Chatty 가 고른 목록(--only)은 다 카드로."""
+
+    def cards(self):
+        return [{"구역": {"이름": "대조동 89"}, "row": {"매물번호": "1"}}, {"구역": {"이름": "대조동 89"}, "row": {"매물번호": "2"}}]
+
+    def test_auto_groups_same_zone(self):
+        from naver_land.recommend import one_per_zone
+        out = one_per_zone(self.cards())
+        self.assertEqual(len(out), 1)
+        self.assertEqual(len(out[0]["같은구역"]), 1)
+
+    def test_only_keeps_every_card(self):
+        from naver_land.recommend import one_per_zone
+        out = one_per_zone(self.cards(), keep_all=True)
+        self.assertEqual([c["row"]["매물번호"] for c in out], ["1", "2"])
+        self.assertTrue(all(c["같은구역"] == [] for c in out))
+
+
 class ExcludedPlaceTest(unittest.TestCase):
     """내가 제외한 곳은 다시 추천하지 않는다(2026-12-03 알파)."""
 
