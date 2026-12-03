@@ -36,6 +36,14 @@ class MoveInTest(unittest.TestCase):
         r = move_in({"한줄특징": "재개발 투자 매물 28년3월입주가능", "설명": "임차인 1.8억 안고 매매", "입주": "즉시입주"}, DEADLINE, TODAY)
         self.assertEqual((r["입주가능"], r["입주판정"]), ("2028-03", "일정 밖"))
 
+    def test_small_land_caution_only_below_10_pyeong(self):
+        # 2026-12-03 알파: 세입자 있는 매물은 빼고, 대지 10평 미만엔 경고만
+        from naver_land.recommend_rules import small_land_caution
+        self.assertIn("대지 작음", small_land_caution(31.74)[0])
+        self.assertEqual(small_land_caution(40.38), [])
+        self.assertEqual(small_land_caution(None), [])
+        self.assertEqual(small_land_caution(0.0), [])
+
     def test_office_purpose_is_dropped_in_detail(self):
         from naver_land.villa_detail_parse import NOT_HOUSING_PURPOSE
         self.assertTrue(NOT_HOUSING_PURPOSE.search("업무시설"))
@@ -313,3 +321,18 @@ class ExcludedPlaceTest(unittest.TestCase):
         from naver_land.excluded_places import dropped_places
         self.assertEqual(self.judge(["가격"], lot="북가좌동 74-169", no="1"), "")
         self.assertEqual(dropped_places([{"id": "a:2025-1#1", "reasons": ["구역·단계"]}], {}, {}, {}), [])
+
+
+class TenantDropTest(unittest.TestCase):
+    """2026-12-03 알파: 세입자 있는 매물은 만기와 상관없이 추천에서 뺀다."""
+
+    def card(self, tenant):
+        return {"구역제외": "", "detail": {"주용도": "공동주택"}, "row": {"접근판정": "통과", "해당층": "3", "층": "3/4"},
+                "돈": {"최근연식": False, "남는현금": 1000}, "가격": 40000, "매수제한": "가능",
+                "입주": {"입주판정": "일정 안", "세입자": tenant}}
+
+    def test_tenant_dropped_others_kept(self):
+        from naver_land.recommend import drop_reason
+        self.assertEqual(drop_reason(self.card("있음"), RULES), "세입자 있음")
+        self.assertEqual(drop_reason(self.card("없음(추정)"), RULES), "")
+        self.assertEqual(drop_reason(self.card("모름"), RULES), "")

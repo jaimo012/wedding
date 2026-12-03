@@ -823,6 +823,7 @@
         ? el("div", { class: "note warn-note", text: "⚠ 중도 하차 어려움 — 조합설립인가가 나면 사실상 팔 수 없어(산 사람은 조합원이 못 됨). 아파트 될 때까지 들고 갈 집인지 생각해." }) : null,
       facts, detailFacts, zoneLine,
       d?.drops?.length ? el("div", { class: "note warn-note", text: `상세 탈락: ${d.drops.join(" · ")}` }) : null,
+      smallLandNote(d),
       item.roadview ? el("div", { class: `reason${item.roadview.grade === "좋음" ? " good-text" : ""}`, text: `로드뷰 ${item.roadview.grade}: ${item.roadview.note}` }) : null,
       d?.checks?.length ? el("div", { class: "reason", text: `상세 확인: ${d.checks.join(" · ")}` }) : null,
       item.gone ? el("div", { class: "note warn-note", text: `${item.gone} 수집부터 목록에 없어 — 거래됐거나 내렸을 가능성` }) : null,
@@ -981,6 +982,7 @@
     for (const line of zoneNotes(item)) body.push(el("div", { class: "note warn-note", text: `⚠ ${line}` }));
     if (isVilla) {
       const d = item.detail;
+      if (smallLandNote(d)) body.push(smallLandNote(d));
       body.push(d ? section(`상세 분석 — ${d.status}${d.fetched ? ` (${d.fetched} 기준)` : ""}`,
         d.drops?.length ? el("div", { class: "note warn-note", text: `탈락: ${d.drops.join(" · ")}` }) : null,
         d.checks?.length ? el("div", { class: "note", text: `확인할 것: ${d.checks.join(" · ")}` }) : null,
@@ -1286,6 +1288,14 @@
           : `${why.join(", ") || "조건"} 때문에 ${base.length}건이 다 가려졌어.`;
       $("#emptyReset").hidden = base.length === 0;
     }
+  }
+
+  /* 대지지분 10평(33㎡) 미만 경고(2026-12-03 알파 "대지가 너무 작다") — 빼지는 않고 표시만 */
+  const SMALL_LAND_SQM = 33;
+  function smallLandNote(d) {
+    const land = Number(d?.landShareSqm);
+    if (!land || land >= SMALL_LAND_SQM) return null;
+    return el("div", { class: "note warn-note", text: `⚠ 대지 작음 — 대지지분 ${land.toFixed(1)}㎡(${(land / 3.3058).toFixed(1)}평): 권리가액이 작아 분담금 부담이 커` });
   }
 
   /* ---------- 도구 막대 숨기기(2026-12-03 알파 "위에 영역이 너무 가린다") ----------

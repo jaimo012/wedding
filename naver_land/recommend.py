@@ -24,7 +24,7 @@ from naver_land.move_in import move_in
 from naver_land.price_analysis import analyze, zone_land_medians
 from naver_land.recommend_card import TIER_NAMES, render_report
 from naver_land.recommend_post import next_post_id, save_post
-from naver_land.recommend_rules import (SALE_NO, cash_needed, cautions, housing_problem, load_rules, region_tier, sale_rule, score_items,
+from naver_land.recommend_rules import (SALE_NO, cash_needed, cautions, small_land_caution, housing_problem, load_rules, region_tier, sale_rule, score_items,
                                         zone_flags)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -103,7 +103,7 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
             "군": region_tier(row.get("지역", ""), rules, station_distances(row, tier_points or {})), "연식": year, "최근연식기준": rules["최근연식_사용승인연도"], "가격": price,
             "돈": cash_needed(price, year, rules), "입주": move_in(detail, date.fromisoformat(rules["입주마감"]), today),
             "비선호역": rules.get("비선호역", []), "로드뷰등급": roadview.get("등급", ""), "로드뷰평": roadview.get("평", ""), "피드백": feedback}
-    card["경고"] = cautions(zone["이름"], zone["유형"], zone["단계"])
+    card["경고"] = cautions(zone["이름"], zone["유형"], zone["단계"]) + small_land_caution(detail.get("대지지분㎡"), rules)
     text = " ".join(str(v or "") for v in (row.get("지역"), row.get("동"), zone["이름"], zone["유형"], zone["단계"], row.get("구역명"), row.get("구역단계"), row.get("같은동 초기구역")))
     card["구역제외"], zone_warnings = zone_flags(text, zone["이름"], zone["유형"])
     card["경고"] += zone_warnings  # 지주택·신탁 시행자 지정 등(config/zone_notes.json)
@@ -131,6 +131,8 @@ def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
         return "매수 제한 불가"
     if card["입주"]["입주판정"] == "일정 밖":
         return "입주 일정 밖"
+    if rules.get("세입자제외", True) and card["입주"].get("세입자") == "있음":
+        return "세입자 있음"  # 만기와 상관없이 뺀다(2026-12-03 알파 — 세입자 때문에 9번 넘게 제외, 토허 구역은 실거주 2년)
     if card["돈"]["남는현금"] < 0:
         return "현금 부족"
     return ""

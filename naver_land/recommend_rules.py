@@ -171,6 +171,19 @@ def cautions(zone_name: str, zone_type: str, stage: str) -> list[str]:
     return found
 
 
+SMALL_LAND_SQM: float = 33.0  # 10평 — 알파 "대지가 너무 작다"(2026-12-03, 9.6평 매물)
+SQM_PER_PYEONG: float = 3.3058
+
+
+def small_land_caution(land_sqm: Any, rules: dict[str, Any] | None = None) -> list[str]:
+    """대지지분이 10평(33㎡) 미만이면 경고 한 줄(빼지는 않는다 — 대지 정보 없는 매물이 많아서, 2026-12-03 알파)."""
+    limit = float((rules or {}).get("대지경고㎡", SMALL_LAND_SQM))
+    land = _number(land_sqm)
+    if land is None or land <= 0 or land >= limit:
+        return []
+    return [f"대지 작음 — 대지지분 {land:.1f}㎡({land / SQM_PER_PYEONG:.1f}평): 권리가액이 작아 분담금 부담이 커"]
+
+
 def _number(value: Any) -> float | None:
     try:
         return float(str(value).replace(",", ""))
