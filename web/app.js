@@ -1281,17 +1281,20 @@
   /* ---------- 도구 막대 숨기기(2026-12-03 알파 "위에 영역이 너무 가린다") ----------
      막대가 화면 높이의 25%를 넘을 때만(휴대폰): 아래로 내리면 숨기고, 위로 조금만 올려도 다시 보인다.
      상세 필터를 연 동안과 맨 위 근처에서는 숨기지 않는다. */
+  // 숨은 뒤에는 위로 올려도 저절로 안 나온다 — '필터·검색' 버튼을 눌러야 내려온다(2026-12-03 알파).
   function watchToolbarScroll() {
-    const bar = $("#toolbar"), STEP = 8;
-    let lastY = window.scrollY;
+    const bar = $("#toolbar"), pull = $("#toolbarPull"), STEP = 8, HIDE_AFTER = 60;
+    let lastY = window.scrollY, shownAt = 0;
+    const setHidden = (hidden) => { bar.classList.toggle("is-hidden", hidden); pull.hidden = !hidden; };
     window.addEventListener("scroll", () => {
       const y = window.scrollY, tall = bar.offsetHeight > window.innerHeight * 0.25;
-      if (!tall || !$("#filters").hidden || y < bar.offsetHeight) bar.classList.remove("is-hidden");
-      else if (y > lastY + STEP) bar.classList.add("is-hidden");
-      else if (y < lastY - STEP) bar.classList.remove("is-hidden");
+      if (y < shownAt) shownAt = y; // 버튼으로 내린 뒤 위로 올렸으면 기준도 같이 올린다(안 그러면 다시 내려도 안 숨음)
+      if (!tall || !$("#filters").hidden || y < bar.offsetHeight) setHidden(false);
+      else if (y > lastY + STEP && y > shownAt + HIDE_AFTER) setHidden(true);
       lastY = y;
     }, { passive: true });
-    bar.addEventListener("focusin", () => bar.classList.remove("is-hidden"));
+    pull.addEventListener("click", () => { shownAt = window.scrollY; setHidden(false); });
+    bar.addEventListener("focusin", () => { shownAt = window.scrollY; setHidden(false); });
   }
 
   /* ---------- 관심 ---------- */
