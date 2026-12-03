@@ -218,6 +218,25 @@
       } }),
     ]);
   }
+  /** 논의 기록 — 가장 최근 답 1건만 펼치고, 이전 기록은 접어 둔다(카드 한 장이 화면 4장 넘게 길어지던 것, 2026-12-03 알파). */
+  function answerThread(answers) {
+    if (!answers.length) return [];
+    const one = (a) => el("div", { class: "memo answer" }, [
+      el("p", { class: "memo-title", text: `${a.q ? "알파 질문 → Chatty 답" : "Chatty 답변"} · ${a.at}` }),
+      a.q ? el("p", { class: "ask", text: `Q. ${a.q}` }) : null,
+      richText(a.text)]);
+    const latest = answers[answers.length - 1], older = answers.slice(0, -1);
+    return [
+      el("p", { class: "memo-title thread-title", text: `논의 기록 ${answers.length}건 — 가장 최근 답` }),
+      one(latest),
+      older.length ? el("details", { class: "sec older-thread" }, [
+        el("summary", { text: `이전 논의 ${older.length}건 펼치기` }),
+        ...older.slice().reverse().map((a) => el("details", { class: "thread-item" }, [
+          el("summary", { text: `${a.at} · ${(a.q || "Chatty 답변").slice(0, 40)}${(a.q || "").length > 40 ? "…" : ""}` }),
+          one(a)])),
+      ]) : null,
+    ];
+  }
   /** Chatty 글을 개조식으로 — 줄마다 나눠 '- ' 줄은 글머리표, '  - ' 는 한 단계 들여쓴 글머리표, 그 밖의 줄은 굵은 소제목. */
   function richText(text) {
     const lines = String(text || "").split(/\n/).map((line) => line.replace(/\s+$/, "")).filter((line) => line.trim());
@@ -459,12 +478,8 @@
         row("예산", card.budget === "빠듯" ? "빠듯 — 예산 상한 근처" : "여유"),
       ]),
       card.memo ? el("div", { class: "memo" }, [el("p", { class: "memo-title", text: "Chatty 조사 메모" }), richText(card.memo)]) : null,
-      (card.answers || []).length ? el("p", { class: "memo-title thread-title", text: `논의 기록 ${card.answers.length}건 — 질문·피드백과 Chatty 답이 쌓여` }) : null,
-      ...(card.answers || []).map((a) => el("div", { class: "memo answer" }, [
-        el("p", { class: "memo-title", text: `${a.q ? "알파 질문 → Chatty 답" : "Chatty 답변"} · ${a.at}` }),
-        a.q ? el("p", { class: "ask", text: `Q. ${a.q}` }) : null,
-        richText(a.text)])),
-      section("추천 이유", card.pros, true),
+      ...answerThread(card.answers || []),
+      section("추천 이유", card.pros),
       section("걸리는 점", card.cons, true),
       section("확인할 것", card.checks),
       card.sameZone.length ? el("details", { class: "sec" }, [

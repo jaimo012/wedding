@@ -956,11 +956,15 @@
     const dialog = $("#detail");
     const isVilla = item.kind === "villa";
     const left = dday(item.saleDate);
+    const title = isVilla ? (item.title || item.dong) : `${item.caseNo}${item.itemNo ? ` [${item.itemNo}]` : ""}`;
+    // 위에 붙는 건 얇은 막대 한 줄(제목·가격·닫기)만 — 나머지 머리글은 같이 스크롤된다(2026-12-03 알파 "위에가 너무 가림")
+    const bar = el("div", { class: "detail-bar" },
+      el("span", { class: "detail-bar-title", text: title }),
+      el("span", { class: "detail-bar-price", text: priceText(item) }),
+      el("button", { class: "detail-close", type: "button", "aria-label": "닫기", text: "✕", onclick: () => dialog.close() }));
     const head = el("header", { class: "detail-head" },
-      el("div", { class: "detail-top" },
-        el("div", { class: "card-top" }, topBadges(item)),
-        el("button", { class: "detail-close", type: "button", "aria-label": "닫기", text: "✕", onclick: () => dialog.close() })),
-      el("h2", { id: "detailTitle", text: isVilla ? (item.title || item.dong) : `${item.caseNo}${item.itemNo ? ` [${item.itemNo}]` : ""}` }),
+      el("div", { class: "detail-top" }, el("div", { class: "card-top" }, topBadges(item))),
+      el("h2", { id: "detailTitle", text: title }),
       el("div", { class: "sub", text: isVilla ? item.region : item.title }),
       addressRow(item),
       el("div", { class: "json-row" },
@@ -1059,7 +1063,7 @@
     body.push(mediaSection(item));
     body.push(reviewSection(item));
     body.push(section("링크", el("div", { class: "links" }, itemLinks(item))));
-    dialog.replaceChildren(el("div", { class: "detail-inner" }, head, el("div", { class: "detail-body" }, body)));
+    dialog.replaceChildren(el("div", { class: "detail-inner" }, bar, head, el("div", { class: "detail-body" }, body)));
   }
 
   /* ---------- 감정평가서(사람이 법원경매에서 내려받아 inbox 에 넣으면 Chatty 가 읽는다) ---------- */

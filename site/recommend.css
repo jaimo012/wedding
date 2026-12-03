@@ -167,3 +167,9 @@ textarea { width: 100%; margin-top: 10px; font: inherit; font-size: 16px; color:
 .realtor .json-row { justify-content: flex-start; }
 .sms-draft summary { cursor: pointer; font-size: 13px; color: var(--mute); }
 .sms-draft pre { white-space: pre-wrap; font: inherit; font-size: 14px; background: var(--accent-soft); border-radius: 10px; padding: 10px 12px; margin: 6px 0 0; }
+
+/* 이전 논의 접기(2026-12-03 알파 "UI 대폭 개선") */
+.older-thread > summary { color: var(--accent); }
+.thread-item { border-top: 1px dashed var(--line); padding: 2px 0; }
+.thread-item > summary { cursor: pointer; font-size: 13px; color: var(--mute); padding: 8px 0; min-height: 36px; }
+.thread-item[open] > summary { color: var(--ink); font-weight: 700; }
