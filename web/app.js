@@ -1278,6 +1278,22 @@
     }
   }
 
+  /* ---------- 도구 막대 숨기기(2026-12-03 알파 "위에 영역이 너무 가린다") ----------
+     막대가 화면 높이의 25%를 넘을 때만(휴대폰): 아래로 내리면 숨기고, 위로 조금만 올려도 다시 보인다.
+     상세 필터를 연 동안과 맨 위 근처에서는 숨기지 않는다. */
+  function watchToolbarScroll() {
+    const bar = $("#toolbar"), STEP = 8;
+    let lastY = window.scrollY;
+    window.addEventListener("scroll", () => {
+      const y = window.scrollY, tall = bar.offsetHeight > window.innerHeight * 0.25;
+      if (!tall || !$("#filters").hidden || y < bar.offsetHeight) bar.classList.remove("is-hidden");
+      else if (y > lastY + STEP) bar.classList.add("is-hidden");
+      else if (y < lastY - STEP) bar.classList.remove("is-hidden");
+      lastY = y;
+    }, { passive: true });
+    bar.addEventListener("focusin", () => bar.classList.remove("is-hidden"));
+  }
+
   /* ---------- 관심 ---------- */
   function toggleFav(item, button) {
     if (fav[item.id]) delete fav[item.id]; else fav[item.id] = { at: todayText(), title: item.title };
@@ -1357,6 +1373,7 @@
       const panel = $("#filters"); panel.hidden = !panel.hidden;
       $("#filterToggle").setAttribute("aria-expanded", String(!panel.hidden));
     });
+    watchToolbarScroll();
     $("#exportFeedback").addEventListener("click", exportFeedback);
     $("#syncSetup").addEventListener("click", setupSync);
     $("#emptyReset").addEventListener("click", () => $("#resetFilters").click());
