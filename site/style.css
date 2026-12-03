@@ -46,6 +46,12 @@ body {
 }
 /* 휴대폰에서 도구 막대가 화면을 너무 가려서(2026-12-03 알파) — 아래로 내리면 숨고, 위로 올리면 다시 나온다 */
 .toolbar.is-hidden { transform: translateY(-100%); }
+.toolbar-pull {
+  position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 21;
+  border: 1px solid var(--accent); background: var(--card); color: var(--accent); font: inherit; font-weight: 700;
+  padding: 8px 16px; border-radius: 999px; box-shadow: var(--shadow); cursor: pointer;
+}
+.toolbar-pull[hidden] { display: none; }
 .toolbar-row { max-width: 1180px; margin: 0 auto; padding: 10px 20px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .tabs { display: flex; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 3px; }
 .tab {
