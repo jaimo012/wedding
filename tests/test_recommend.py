@@ -23,6 +23,19 @@ class MoveInTest(unittest.TestCase):
         r = judge("현재 임대중이며, 27년 5월 만기입니다.")
         self.assertEqual((r["세입자"], r["입주가능"], r["입주판정"]), ("있음", "2027-05", "일정 안"))
 
+    def test_ad_block_move_in_date_beats_immediate_field(self):
+        # 2026-12-03 하남 신장동: 네이버 입주 칸 '즉시입주'인데 광고 정형 문구엔 '입주가능일 :20270415'
+        r = judge("<중개대상물의 표시 · 광고 명시사항 관련정보> 입주가능일 :20270415 방향기준 :거실")
+        self.assertEqual((r["입주가능"], r["입주판정"]), ("2027-04", "일정 안"))
+        self.assertEqual(judge("입주가능일 :즉시입주 방향기준 :거실")["입주가능"], "즉시")
+        self.assertEqual(judge("입주가능일 :20261101")["입주가능"], "즉시")  # 이미 지난 날짜
+
+    def test_office_purpose_is_dropped_in_detail(self):
+        from naver_land.villa_detail_parse import NOT_HOUSING_PURPOSE
+        self.assertTrue(NOT_HOUSING_PURPOSE.search("업무시설"))
+        self.assertTrue(NOT_HOUSING_PURPOSE.search("제2종 근린생활시설"))
+        self.assertFalse(NOT_HOUSING_PURPOSE.search("공동주택"))
+
     def test_date_formats(self):
         self.assertEqual(judge("현 임차인 2억4000 만기 27.09.15일")["입주가능"], "2027-09")
         self.assertEqual(judge("전세2.1억:만기271230협상가")["입주가능"], "2027-12")

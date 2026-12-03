@@ -32,6 +32,8 @@ YEAR_MONTH = re.compile(
 YEARS_LEFT = re.compile(r"만기[^.\n]{0,6}?(\d)\s*년\s*(?:가량|정도|쯤)?\s*남")
 FIELD_DATE = re.compile(r"(20\d{2})년\s*(\d{1,2})월\s*(초순|중순|하순)?")
 PART_DAY = {"초순": 5, "중순": 15, "하순": 25, None: 1}
+# 중개사 광고 정형 문구 '입주가능일 :20270415' — 네이버 입주 칸이 '즉시입주'여도 이 날짜가 맞는 경우가 있다(2026-12-03 하남 신장동)
+AD_MOVE_IN = re.compile(r"입주\s*가능\s*일\s*[:：]?\s*(20\d{2})[.\-/]?(\d{2})[.\-/]?(\d{2})")
 
 
 def _parse(match: re.Match[str]) -> date | None:
@@ -99,7 +101,11 @@ def move_in(detail: dict[str, Any] | None, deadline: date, today: date | None = 
                 "입주근거": _snippet(text, RENTAL_BUSINESS.search(text).start()) + " — 임대사업자 승계면 실거주 못 함(추정)"}
     expiry, expiry_text = expiry_date(tenant_text, today) if has_tenant else (None, "")
     listed = field_date(field)
-    when = expiry or listed
+    ad = AD_MOVE_IN.search(text)
+    ad_date = date(int(ad.group(1)), int(ad.group(2)), 1) if ad and 1 <= int(ad.group(2)) <= 12 else None
+    if ad_date and ad_date <= date(today.year, today.month, 1):
+        ad_date = None  # 이미 지난 날짜면 '즉시'와 같은 뜻
+    when = expiry or ad_date or listed
     if has_tenant and not when:
         return {"세입자": "있음", "입주가능": "만기 모름", "입주판정": "확인 필요",
                 "입주근거": tenant_snippet(tenant_text) or "설명에 세입자 언급"}
@@ -110,6 +116,6 @@ def move_in(detail: dict[str, Any] | None, deadline: date, today: date | None = 
         return {"세입자": "있음", "입주가능": f"만기 {expiry.year}-{expiry.month:02d} 지남", "입주판정": "확인 필요",
                 "입주근거": expiry_text + " — 연장·묵시적 갱신 여부 확인"}
     verdict = "일정 안" if when <= deadline else "일정 밖"
-    source = expiry_text if expiry else f"입주 칸 '{field}'"
+    source = expiry_text if expiry else (f"설명의 '{ad.group(0).strip()}'(입주 칸은 '{field}')" if ad_date and when == ad_date else f"입주 칸 '{field}'")
     return {"세입자": "있음" if has_tenant else "모름", "입주가능": f"{when.year}-{when.month:02d}",
             "입주판정": verdict, "입주근거": source}

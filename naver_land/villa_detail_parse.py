@@ -35,7 +35,8 @@ SEMI_BASEMENT_WORDS = ("반지하",)
 EXPIRY = re.compile(r"(?:(20)?(\d{2})\s*[년.\-/]\s*\d{1,2}\s*(?:[.\-/]\s*\d{1,2})?\s*월?\s*(?:중순|초|말|하순|상순)?\s*(?:만기|만료|입주|이후))"
                     r"|(?:(?:만기|만료)\s*[:：]?\s*(20)?(\d{2})\s*[년.\-/])")
 MOVE_IN_TALK = ("입주협의", "입주 협의", "세만기입주", "만기 입주", "만기입주", "명도 협의", "명도협의")
-PHONE = re.compile(r"(?:\+?82[-.\s]?)?0\d{1,2}[-.\s)]?\d{3,4}[-.\s]?\d{4}")
+NOT_HOUSING_PURPOSE = re.compile(r"근린생활|업무시설|숙박|판매")
+PHONE = re.compile(r"(?:\+?82[-.\s]?)?0\d{1,2}[-.\s)]{0,2}\d{3,4}[-.\s]?\d{4}")  # '031) 422-0083'(괄호+띄어쓰기)도 가린다(2026-12-03)
 YEAR = re.compile(r"(20\d{2})\s*년")
 MOVE_IN_YEAR_LIMIT = 2027  # 입주는 2027년 안(알파 조건)
 NO_ELEVATOR_FLOOR = 4
@@ -190,7 +191,7 @@ def summarize_detail(detail: dict[str, Any], dong_name: str = "", floor_no: int 
     loan_hits = list(dict.fromkeys(label for pattern, label in LOAN_BLOCK_PATTERNS if pattern.search(words)))
     if loan_hits:
         drops.append(f"대출 막힘({', '.join(loan_hits)})")
-    if "근린생활" in purpose:
+    if NOT_HOUSING_PURPOSE.search(purpose):  # 근생뿐 아니라 업무시설(오피스텔)·숙박·판매도(2026-12-03 하남 신장동 오피스텔이 '통과'로 보였다)
         drops.append(f"건축물 용도 {purpose} — 주택 아님(주담대 불가)")
     if move_year and move_year > MOVE_IN_YEAR_LIMIT:
         drops.append(f"입주 {move_type or move_year} — 2027년 안 입주 불가")

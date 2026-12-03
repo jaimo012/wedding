@@ -180,5 +180,12 @@ class TargetTest(unittest.TestCase):
         self.assertEqual([r["매물번호"] for r in picked], ["old"])
 
 
+class MaskPhoneParenTest(unittest.TestCase):
+    def test_paren_and_space(self):
+        # 2026-12-03 상세 창에 '031) 422-0083' 이 그대로 보였다
+        self.assertNotIn("422-0083", mask_phone("대표 ☏ 031) 422-0083 ☎"))
+        self.assertNotIn("1234", mask_phone("010-5678-1234"))
+
+
 if __name__ == "__main__":
     unittest.main()
