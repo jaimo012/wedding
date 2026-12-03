@@ -228,3 +228,42 @@ class ZoneFlagsTest(unittest.TestCase):
         self.assertEqual(zone_flags("서울시 광진구 중곡동 대원빌라 소규모재건축", "중곡동 대원빌라", "소규모재건축", [])[0], SMALL_ALONE_REASON)
         # 모아타운(관리지역) 안 가로주택은 빼지 않는다
         self.assertEqual(zone_flags("서울시 중랑구 묵동 모아타운 가로주택정비사업", "묵2동 243-7 일대", "가로주택정비사업 / 모아타운", [])[0], "")
+
+
+class ExcludedPlaceTest(unittest.TestCase):
+    """내가 제외한 곳은 다시 추천하지 않는다(2026-12-03 알파)."""
+
+    def setUp(self):
+        from naver_land.excluded_places import dropped_places
+        rows = {"1": {"위도": "37.5790", "경도": "126.9140"}}
+        details = {"1": {"지번": "북가좌동 74-169"}}
+
+        def places(reasons):
+            return dropped_places([{"id": "v:1", "decision": "제외", "reasons": reasons}], rows, details, {"1": "북가좌 구역"})
+        self.places = places
+
+    def judge(self, reasons, lot="", zone="", lat="37.5790", lng="126.9140", no="2"):
+        from naver_land.excluded_places import place_reason
+        return place_reason(no, {"위도": lat, "경도": lng}, lot, zone, self.places(reasons))
+
+    def test_same_lot_any_reason(self):
+        self.assertIn("같은 건물", self.judge(["가격"], lot="북가좌동 74-169", lat="37.60", lng="127.0"))
+
+    def test_hidden_lot_within_20m_is_same_building(self):
+        self.assertIn("같은 건물", self.judge(["가격"], lat="37.57910"))  # 약 11m
+
+    def test_price_reason_does_not_spread_to_neighbor(self):
+        self.assertEqual(self.judge(["가격"], lot="북가좌동 75-1", lat="37.5800"), "")  # 약 110m
+
+    def test_hill_reason_spreads_150m(self):
+        self.assertIn("옆", self.judge(["언덕·경사"], lot="북가좌동 75-1", lat="37.5800"))
+        self.assertEqual(self.judge(["언덕·경사"], lot="북가좌동 75-1", lat="37.5810"), "")  # 약 220m
+
+    def test_zone_reason_spreads_to_same_zone(self):
+        self.assertIn("같은 구역", self.judge(["구역·단계"], lot="북가좌동 80-1", zone="북가좌 구역", lat="37.59"))
+        self.assertEqual(self.judge(["언덕·경사"], lot="북가좌동 80-1", zone="북가좌 구역", lat="37.59"), "")
+
+    def test_itself_and_auction_ignored(self):
+        from naver_land.excluded_places import dropped_places
+        self.assertEqual(self.judge(["가격"], lot="북가좌동 74-169", no="1"), "")
+        self.assertEqual(dropped_places([{"id": "a:2025-1#1", "reasons": ["구역·단계"]}], {}, {}, {}), [])

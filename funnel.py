@@ -46,12 +46,23 @@ _FEEDBACK_READ_THIS_RUN = False
 DROP_DECISIONS = frozenset({"제외", "탈락"})
 
 
-def latest_decisions(rows: list[dict[str, Any]]) -> dict[str, str]:
-    """매물ID → 가장 마지막 판단(같은 매물에 '탈락' 뒤 '검토'를 남기면 '검토'). 'at'(받은 시각) 순서를 따른다."""
-    decisions: dict[str, str] = {}
+def latest_rows(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """매물ID → 가장 마지막 피드백 행. 'at'(받은 시각) 순서를 따른다."""
+    latest: dict[str, dict[str, Any]] = {}
     for row in sorted(rows, key=lambda r: str(r.get("at") or "")):
-        decisions[str(row.get("id"))] = str(row.get("decision") or "")
-    return decisions
+        latest[str(row.get("id"))] = row
+    return latest
+
+
+def latest_decisions(rows: list[dict[str, Any]]) -> dict[str, str]:
+    """매물ID → 가장 마지막 판단(같은 매물에 '탈락' 뒤 '검토'를 남기면 '검토')."""
+    return {key: str(row.get("decision") or "") for key, row in latest_rows(rows).items()}
+
+
+def dropped_rows() -> list[dict[str, Any]]:
+    """마지막 판단이 '제외'(예전 '탈락')인 피드백 행(이유 포함) — user_dropped_ids 가 갱신한 저장본에서 읽는다."""
+    rows = _load(FEEDBACK_CACHE).get("rows", [])
+    return [row for row in latest_rows(rows).values() if str(row.get("decision") or "") in DROP_DECISIONS]
 
 
 def user_dropped_ids(refresh: bool = True) -> set[str]:

@@ -1,7 +1,7 @@
 """매물 추천 — 알파가 '추천해줘' 할 때 같은 양식(추천 카드)으로 답하기 위한 사실 정리기(2026-12-02 알파 요청).
 
 거르는 순서(하나라도 걸리면 뺀다. 뺀 이유별 개수는 보고서 맨 아래):
-  내 판단 탈락 → 1차 탈락 → 최종 구역 '안' 아님(공공 데이터·재개발닷컴 하나라도 '안' 규칙) → 상세 탈락·미수집
+  내 판단 탈락 → 1차 탈락 → 내가 제외한 곳(같은 건물·구역·바로 옆, naver_land.excluded_places) → 최종 구역 '안' 아님(공공 데이터·재개발닷컴 하나라도 '안' 규칙) → 상세 탈락·미수집
   → 역·언덕 탈락 → 매수가 상한 초과 → 1층 → 매수 제한 '불가'(도공복·조합설립 뒤 모아·가로 등) → 입주 '일정 밖'
 남은 매물은 지역 군(서울 1군 → 은평·노원·성북·관악 2군 → 경기 3군) 먼저, 같은 군 안에서 점수(naver_land.recommend_rules.score_items) 순.
 판단(한 줄 결론·구역 조사)은 Chatty 가 카드를 보고 덧붙인다 — 여기서는 사실과 규칙 결과만 낸다.
@@ -19,6 +19,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from naver_land.excluded_places import dropped_places, place_reason
 from naver_land.move_in import move_in
 from naver_land.price_analysis import analyze, zone_land_medians
 from naver_land.recommend_card import TIER_NAMES, render_report
@@ -139,7 +140,7 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int],
          skip_decided: bool = False, only: set[str] | None = None,
          allow_unconfirmed: bool = False) -> tuple[list[dict[str, Any]], Counter]:
     """후보 파일에서 추천 카드를 뽑는다 → (군마다 quotas 개수만큼, 군 순서·점수 순 카드, 뺀 이유별 개수)."""
-    from funnel import latest_decisions, user_dropped_ids, villa_zone
+    from funnel import dropped_rows, latest_decisions, user_dropped_ids, villa_zone
     from naver_land.landuse import pnu_of, signals
 
     with (VILLA / "candidates_latest.csv").open(encoding="utf-8-sig", newline="") as file:
@@ -149,6 +150,8 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int],
     roadview = _json(PROJECT_ROOT / "data" / "roadview" / "notes.json")
     decisions = latest_decisions(_json(PROJECT_ROOT / "data" / "feedback_cache.json").get("rows", []))
     dropped = user_dropped_ids()
+    zone_names = {str(r.get("매물번호")): r.get("구역명") or (jaegebal.get(str(r.get("매물번호"))) or {}).get("구역명", "") for r in rows}
+    places = dropped_places(dropped_rows(), {str(r.get("매물번호")): r for r in rows}, details, zone_names)
     tier_points = tier_station_points(rules)
     # 같은 구역 대지 평당가 중앙값(호가) — 구역 이름은 후보 칸, 없으면 재개발닷컴 결과
     zone_medians = zone_land_medians(
@@ -165,6 +168,10 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int],
         if f"v:{no}" in dropped or row.get("1차판정") == "탈락":
             counts["내 판단·1차 탈락"] += 1
             continue
+        same_place = place_reason(no, row, str(detail.get("지번") or ""), zone_names.get(no, ""), places)
+        if same_place and only is None:
+            counts["내가 제외한 곳(같은 건물·구역·바로 옆)"] += 1
+            continue
         if skip_decided and decisions.get(f"v:{no}"):
             counts["이미 판단한 매물(검토·보류)"] += 1
             continue
@@ -176,6 +183,8 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int],
             counts["상세 탈락·미수집"] += 1
             continue
         card = build_card(row, detail, jaegebal.get(no) or {}, found, roadview.get(no) or {}, decisions.get(f"v:{no}", ""), rules, today, tier_points, zone_medians)
+        if same_place:  # --only 로 Chatty 가 직접 고른 매물이면 빼지 않고 경고로 보여 준다
+            card["경고"] = [same_place] + card["경고"]
         if unconfirmed:  # --unconfirmed: 구역이 아직 확인 안 된 매물(재개발닷컴 확인 부탁용 글)
             card["경고"] = [UNCONFIRMED_CAUTION] + card["경고"]
         reason = drop_reason(card, rules)
