@@ -336,3 +336,19 @@ class TenantDropTest(unittest.TestCase):
         self.assertEqual(drop_reason(self.card("있음"), RULES), "세입자 있음")
         self.assertEqual(drop_reason(self.card("없음(추정)"), RULES), "")
         self.assertEqual(drop_reason(self.card("모름"), RULES), "")
+
+
+class TenantSoonTest(unittest.TestCase):
+    """2026-12-03 알파: 세입자가 있어도 4개월 안(2027-04까지) 입주 가능하면 살린다."""
+
+    def card(self, when):
+        return {"구역제외": "", "detail": {"주용도": "공동주택"}, "row": {"접근판정": "통과", "해당층": "3", "층": "3/4"},
+                "돈": {"최근연식": False, "남는현금": 1000}, "가격": 40000, "매수제한": "가능", "기준일": "2026-12-03",
+                "입주": {"입주판정": "일정 안", "세입자": "있음", "입주가능": when}}
+
+    def test_within_four_months_kept(self):
+        from naver_land.recommend import drop_reason
+        self.assertEqual(drop_reason(self.card("2027-03"), RULES), "")
+        self.assertEqual(drop_reason(self.card("2027-04"), RULES), "")
+        self.assertEqual(drop_reason(self.card("2027-05"), RULES), "세입자 있음")
+        self.assertEqual(drop_reason(self.card("만기 모름"), RULES), "세입자 있음")

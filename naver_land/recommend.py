@@ -99,7 +99,7 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
     price = float(row.get("가격(만원)") or 0)
     zone = zone_info(row, jaegebal, signals)
     sale, sale_reasons = sale_rule(zone["유형"], zone["단계"], signals, zone["이름"])
-    card = {"row": row, "detail": detail, "구역": zone, "매수제한": sale, "매수제한사유": sale_reasons,
+    card = {"row": row, "detail": detail, "구역": zone, "매수제한": sale, "매수제한사유": sale_reasons, "기준일": today.isoformat(),
             "군": region_tier(row.get("지역", ""), rules, station_distances(row, tier_points or {})), "연식": year, "최근연식기준": rules["최근연식_사용승인연도"], "가격": price,
             "돈": cash_needed(price, year, rules), "입주": move_in(detail, date.fromisoformat(rules["입주마감"]), today),
             "비선호역": rules.get("비선호역", []), "로드뷰등급": roadview.get("등급", ""), "로드뷰평": roadview.get("평", ""), "피드백": feedback}
@@ -111,6 +111,22 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
     card["점수항목"] = score_items(row, detail, card)
     card["점수"] = sum(points for points, _ in card["점수항목"])
     return card
+
+
+TENANT_OK_MONTHS: int = 4  # 세입자가 있어도 오늘부터 이 개월 안에 입주 가능하면 살린다(2026-12-03 알파 "내년 4월 이전")
+
+
+def move_in_soon(card: dict[str, Any], rules: dict[str, Any]) -> bool:
+    """세입자 있는 매물이 '오늘 + N개월' 안에 입주 가능한지. 입주가능이 'YYYY-MM' 이 아니면(만기 모름 등) False."""
+    when = str(card["입주"].get("입주가능") or "")
+    try:
+        year, month = int(when[:4]), int(when[5:7])
+    except ValueError:
+        return False
+    today = date.fromisoformat(str(card.get("기준일") or date.today().isoformat()))
+    months = int(rules.get("세입자_입주허용개월", TENANT_OK_MONTHS))
+    limit = today.year * 12 + today.month - 1 + months  # 오늘 달 + N개월(그 달까지 포함)
+    return year * 12 + month - 1 <= limit
 
 
 def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
@@ -131,8 +147,8 @@ def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
         return "매수 제한 불가"
     if card["입주"]["입주판정"] == "일정 밖":
         return "입주 일정 밖"
-    if rules.get("세입자제외", True) and card["입주"].get("세입자") == "있음":
-        return "세입자 있음"  # 만기와 상관없이 뺀다(2026-12-03 알파 — 세입자 때문에 9번 넘게 제외, 토허 구역은 실거주 2년)
+    if rules.get("세입자제외", True) and card["입주"].get("세입자") == "있음" and not move_in_soon(card, rules):
+        return "세입자 있음"  # 2026-12-03 알파: 세입자 있으면 빼되, 4개월 안에 들어갈 수 있으면 살린다
     if card["돈"]["남는현금"] < 0:
         return "현금 부족"
     return ""
