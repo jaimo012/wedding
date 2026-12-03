@@ -129,6 +129,19 @@ def move_in_soon(card: dict[str, Any], rules: dict[str, Any]) -> bool:
     return year * 12 + month - 1 <= limit
 
 
+def decided_zone(no: str, row: dict[str, Any], zone: str, places: list[Any]) -> bool:
+    """이 매물이 알파가 이미 검토·보류한 매물과 같은 구역(공통 이름·2km 넘는 곳 제외)이거나 같은 건물(20m 안)인지."""
+    from naver_land.excluded_places import SAME_BUILDING_M, _float, distance_m, same_zone
+    lat, lng = _float(row.get("위도")), _float(row.get("경도"))
+    for place in places:
+        if place.no == no:
+            continue
+        gap = distance_m(lat, lng, place.lat, place.lng)
+        if same_zone(zone, place.zone, gap) or (gap is not None and gap <= SAME_BUILDING_M):
+            return True
+    return False
+
+
 def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
     """추천에서 뺄 이유(없으면 빈 글). 1차 거르기(구역·상세·탈락)는 pick 이 먼저 한다."""
     row = card["row"]
@@ -170,6 +183,9 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int],
     dropped = user_dropped_ids()
     zone_names = {str(r.get("매물번호")): r.get("구역명") or (jaegebal.get(str(r.get("매물번호"))) or {}).get("구역명", "") for r in rows}
     places = dropped_places(dropped_rows(), {str(r.get("매물번호")): r for r in rows}, details, zone_names)
+    # 알파가 이미 검토·보류한 매물이 있는 구역 — 새 추천(--skip-decided)에선 그 구역 전체를 건너뛴다(2026-12-04 '구역 단위로 보자')
+    decided_rows = [{"id": key, "reasons": []} for key, value in decisions.items() if value in ("검토", "보류")]
+    decided_places = dropped_places(decided_rows, {str(r.get("매물번호")): r for r in rows}, details, zone_names) if skip_decided else []
     tier_points = tier_station_points(rules)
     # 같은 구역 대지 평당가 중앙값(호가) — 구역 이름은 후보 칸, 없으면 재개발닷컴 결과
     zone_medians = zone_land_medians(
@@ -192,6 +208,9 @@ def pick(rules: dict[str, Any], today: date, quotas: dict[int, int],
             continue
         if skip_decided and decisions.get(f"v:{no}"):
             counts["이미 판단한 매물(검토·보류)"] += 1
+            continue
+        if skip_decided and decided_zone(no, row, zone_names.get(no, ""), decided_places):
+            counts["이미 판단한 구역(검토·보류 매물이 있는 구역)"] += 1
             continue
         unconfirmed = villa_zone(no, row, jaegebal, found) != "안"
         if unconfirmed and not (allow_unconfirmed and (jaegebal.get(no) or {}).get("판정") != "밖"):

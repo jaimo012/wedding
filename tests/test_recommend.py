@@ -352,3 +352,17 @@ class TenantSoonTest(unittest.TestCase):
         self.assertEqual(drop_reason(self.card("2027-04"), RULES), "")
         self.assertEqual(drop_reason(self.card("2027-05"), RULES), "세입자 있음")
         self.assertEqual(drop_reason(self.card("만기 모름"), RULES), "세입자 있음")
+
+
+class DecidedZoneTest(unittest.TestCase):
+    """2026-12-04: 새 추천은 알파가 이미 검토·보류한 구역을 건너뛴다(같은 건물 광고 포함)."""
+
+    def test_same_zone_or_building_skipped(self):
+        from naver_land.excluded_places import DroppedPlace
+        from naver_land.recommend import decided_zone
+        place = DroppedPlace("1", "", "중동 112", 37.5680, 126.9116, frozenset())
+        self.assertTrue(decided_zone("2", {"위도": "37.5690", "경도": "126.9116"}, "중동 112", [place]))  # 같은 구역 약 110m
+        self.assertTrue(decided_zone("3", {"위도": "37.56805", "경도": "126.9116"}, "", [place]))  # 같은 건물 약 6m
+        self.assertFalse(decided_zone("4", {"위도": "37.5900", "경도": "126.9116"}, "성산동 160-4", [place]))
+        generic = DroppedPlace("1", "", "정비구역(국토부)", 37.60, 127.15, frozenset())
+        self.assertFalse(decided_zone("5", {"위도": "37.6005", "경도": "127.159"}, "정비구역(국토부)", [generic]))  # 공통 이름은 같은 구역 아님
