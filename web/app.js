@@ -1162,14 +1162,20 @@
   function openDetail(item) {
     detailItem = item;
     renderDetail();
-    const dialog = $("#detail");
-    if (!dialog.open) dialog.showModal();
+    const dialog = $("#detail"), url = `${location.pathname}#item=${encodeURIComponent(item.id)}`;
+    // 새로 열 때는 방문 기록을 하나 쌓는다 — 휴대폰 '뒤로 가기'로 상세만 닫히게(2026-12-03 알파 "새 창처럼")
+    if (!dialog.open) { history.pushState({ detail: true }, "", url); dialog.showModal(); }
+    else history.replaceState({ detail: true }, "", url);
     dialog.scrollTop = 0;
-    history.replaceState(null, "", `${location.pathname}#item=${encodeURIComponent(item.id)}`);
   }
   $("#detail").addEventListener("close", () => {
     detailItem = null;
-    if (location.hash.startsWith("#item=")) history.replaceState(null, "", location.pathname);
+    if (history.state?.detail) history.back(); // 닫기 버튼으로 닫으면 쌓아 둔 기록도 걷어 낸다
+    else if (location.hash.startsWith("#item=")) history.replaceState(null, "", location.pathname);
+  });
+  window.addEventListener("popstate", () => {
+    const dialog = $("#detail");
+    if (dialog.open && !location.hash.startsWith("#item=")) dialog.close();
   });
   $("#detail").addEventListener("click", (event) => { if (event.target === event.currentTarget) event.currentTarget.close(); });
 
@@ -1336,7 +1342,9 @@
     const itemMatch = location.hash.match(/item=([^&]+)/);
     if (itemMatch) {
       const item = findItem(decodeURIComponent(itemMatch[1]));
-      if (item) openDetail(item); else { toast("그 매물은 지금 목록에 없어"); history.replaceState(null, "", location.pathname); }
+      // 주소로 바로 들어온 경우: 목록 주소로 바꾼 뒤 상세를 쌓는다(뒤로 가기 = 목록)
+      history.replaceState(null, "", location.pathname);
+      if (item) openDetail(item); else toast("그 매물은 지금 목록에 없어");
       return;
     }
     const match = location.hash.match(/fav=([^&]+)/);

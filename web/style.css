@@ -320,7 +320,9 @@ dialog.image-viewer::backdrop { background: rgba(5, 8, 20, .8); }
   .facts { font-size: 12.5px; gap: 4px 10px; }
   .links a, .links button { padding: 6px 9px; }
   .view-toggle [data-view="table"] { display: none; }
-  dialog.detail { margin: auto 0 0 0; width: 100vw; height: 94dvh; border-radius: 18px 18px 0 0; }
+  /* 휴대폰: 상세는 화면 전체를 덮는 새 창처럼(2026-12-03 알파). 뒤로 가기로 닫힌다 */
+  dialog.detail { margin: 0; width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+  .detail-bar { padding-top: calc(10px + env(safe-area-inset-top)); }
   dialog.detail[open] { animation: slide-up .22s ease; }
   .kv { grid-template-columns: 84px 1fr; }
   .map-canvas { height: calc(100dvh - 260px); }
