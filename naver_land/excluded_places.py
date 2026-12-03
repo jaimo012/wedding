@@ -18,6 +18,9 @@ METERS_PER_DEGREE: float = 111_000.0
 ZONE_REASONS: frozenset[str] = frozenset({"구역·단계"})
 NEAR_REASONS: frozenset[str] = frozenset({"언덕·경사", "역·교통", "주변 환경"})
 VILLA_PREFIX: str = "v:"
+# 여러 구역이 같이 쓰는 이름 — 이 이름이 같다고 같은 구역이 아니다(2026-12-03 아현1 제외가 구리 수택 등 39건을 잘못 뺀 일)
+GENERIC_ZONE_NAMES: frozenset[str] = frozenset({"정비구역(국토부)", "정비구역", "정비예정구역"})
+SAME_ZONE_MAX_M: float = 2000.0  # 이름이 같아도 이보다 멀면 다른 구역으로 본다
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,13 @@ def dropped_places(drop_rows: Iterable[dict[str, Any]], rows_by_no: dict[str, di
     return places
 
 
+def same_zone(zone: str, other: str, gap: float | None) -> bool:
+    """두 매물이 같은 구역인지. 공통 이름(정비구역(국토부) 등)은 같은 구역으로 치지 않고, 2km 넘게 떨어지면 다른 구역이다."""
+    if not zone or zone != other or zone in GENERIC_ZONE_NAMES:
+        return False
+    return gap is None or gap <= SAME_ZONE_MAX_M
+
+
 def place_reason(no: str, row: dict[str, Any], lot: str, zone: str, places: Iterable[DroppedPlace]) -> str:
     """이 매물이 제외한 곳과 같은 곳이면 그 이유 글, 아니면 빈 글. 자기 자신은 비교하지 않는다."""
     lat, lng = _float(row.get("위도")), _float(row.get("경도"))
@@ -75,7 +85,7 @@ def place_reason(no: str, row: dict[str, Any], lot: str, zone: str, places: Iter
         why = "·".join(sorted(place.reasons)) or "이유 없음"
         if (lot and lot == place.lot) or (not (lot and place.lot) and gap is not None and gap <= SAME_BUILDING_M):
             return f"내가 제외한 곳 — 같은 건물({place.no} 제외: {why})"
-        if zone and zone == place.zone and place.reasons & ZONE_REASONS:
+        if same_zone(zone, place.zone, gap) and place.reasons & ZONE_REASONS:
             return f"내가 제외한 곳 — 같은 구역 {zone}({place.no} 제외: {why})"
         if gap is not None and gap <= NEAR_M and place.reasons & NEAR_REASONS:
             return f"내가 제외한 곳 — {round(gap)}m 옆({place.no} 제외: {why})"

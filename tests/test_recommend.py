@@ -263,6 +263,14 @@ class ExcludedPlaceTest(unittest.TestCase):
         self.assertIn("같은 구역", self.judge(["구역·단계"], lot="북가좌동 80-1", zone="북가좌 구역", lat="37.59"))
         self.assertEqual(self.judge(["언덕·경사"], lot="북가좌동 80-1", zone="북가좌 구역", lat="37.59"), "")
 
+    def test_generic_or_far_zone_name_is_not_same_zone(self):
+        # 2026-12-03: 아현1(정비구역(국토부)) 제외가 구리 수택 등 39건을 잘못 뺐다
+        from naver_land.excluded_places import dropped_places, place_reason
+        rows = {"1": {"위도": "37.5790", "경도": "126.9140"}}
+        generic = dropped_places([{"id": "v:1", "reasons": ["구역·단계"]}], rows, {"1": {"지번": "아현동 1-1"}}, {"1": "정비구역(국토부)"})
+        self.assertEqual(place_reason("2", {"위도": "37.5900", "경도": "126.9140"}, "수택동 1-1", "정비구역(국토부)", generic), "")
+        self.assertEqual(self.judge(["구역·단계"], lot="북가좌동 80-1", zone="북가좌 구역", lat="37.61"), "")  # 약 3.4km
+
     def test_itself_and_auction_ignored(self):
         from naver_land.excluded_places import dropped_places
         self.assertEqual(self.judge(["가격"], lot="북가좌동 74-169", no="1"), "")
