@@ -30,6 +30,12 @@ class MoveInTest(unittest.TestCase):
         self.assertEqual(judge("입주가능일 :즉시입주 방향기준 :거실")["입주가능"], "즉시")
         self.assertEqual(judge("입주가능일 :20261101")["입주가능"], "즉시")  # 이미 지난 날짜
 
+    def test_jeonse_price_wording_and_headline(self):
+        # 2026-12-03 구리 수택: '전세가격 2억'을 세입자로 못 봤고, 한 줄 특징 '28년3월입주가능'을 안 봤다
+        self.assertEqual(judge("매매가격 5억 2천 전세가격 2억 필요현금 3억 2천")["세입자"], "있음")
+        r = move_in({"한줄특징": "재개발 투자 매물 28년3월입주가능", "설명": "임차인 1.8억 안고 매매", "입주": "즉시입주"}, DEADLINE, TODAY)
+        self.assertEqual((r["입주가능"], r["입주판정"]), ("2028-03", "일정 밖"))
+
     def test_office_purpose_is_dropped_in_detail(self):
         from naver_land.villa_detail_parse import NOT_HOUSING_PURPOSE
         self.assertTrue(NOT_HOUSING_PURPOSE.search("업무시설"))

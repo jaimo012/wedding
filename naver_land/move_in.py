@@ -14,7 +14,8 @@ import re
 from datetime import date
 from typing import Any
 
-TENANT_WORDS = re.compile(r"세입자|임차인|임차|임대중|임대 중|전세\s*\d|보증금|안고|끼고|승계|거주\s*중|거주중|만기")
+# '전세가격 2억'·'전세가 2억'·'전세금 2억'도 세입자(2026-12-03 구리 수택 2659652967 을 '없음'으로 봤다)
+TENANT_WORDS = re.compile(r"세입자|임차인|임차|임대중|임대 중|전세\s*(?:가격|금|가)?\s*[:：]?\s*\d|보증금|안고|끼고|승계|거주\s*중|거주중|만기")
 # 매도인이 전세로 남는 조건·주인이 사는 집 — 지금 세입자가 아니다
 OWNER_RENT_BACK = re.compile(r"(현\s*)?(소유자|주인|집주인|매도인)\s*(가\s*)?(직접\s*)?(전세|거주)")
 VACANT_WORDS = re.compile(r"공실|비어\s*있|빈\s*집")
@@ -92,7 +93,8 @@ def move_in(detail: dict[str, Any] | None, deadline: date, today: date | None = 
     세입자 만기가 이미 지났으면(묵시적 갱신·연장 가능성) '확인 필요'."""
     detail = detail or {}
     today = today or date.today()
-    text = str(detail.get("설명") or "")
+    # 한 줄 특징('28년3월입주가능')도 같이 본다(2026-12-03 구리 수택 2659928481 을 '만기 모름'으로 봤다)
+    text = " ".join(x for x in (str(detail.get("한줄특징") or ""), str(detail.get("설명") or "")) if x)
     field = str(detail.get("입주") or "")
     tenant_text = OWNER_RENT_BACK.sub("", text)
     has_tenant = bool(TENANT_WORDS.search(tenant_text)) and not VACANT_WORDS.search(text)
