@@ -42,7 +42,10 @@ body {
 .toolbar {
   position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(10px); border-bottom: 1px solid var(--line);
+  transition: transform .2s ease;
 }
+/* 휴대폰에서 도구 막대가 화면을 너무 가려서(2026-12-03 알파) — 아래로 내리면 숨고, 위로 올리면 다시 나온다 */
+.toolbar.is-hidden { transform: translateY(-100%); }
 .toolbar-row { max-width: 1180px; margin: 0 auto; padding: 10px 20px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .tabs { display: flex; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 3px; }
 .tab {
