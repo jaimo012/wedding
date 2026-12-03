@@ -1076,7 +1076,7 @@
     return number ? `${item.court} ${year}타경${number}` : `${item.court} ${item.caseNo}`;
   }
   function appraisalSection(item) {
-    const ap = item.appraisal;
+    const ap = item.appraisalDoc; // 감정평가서 분석(감정가 숫자는 item.appraisal)
     const open = el("a", {
       href: COURT_CASE_SEARCH, target: "_blank", rel: "noopener", class: "btn small", text: "법원경매에서 열기",
       onclick: () => {

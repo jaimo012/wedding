@@ -485,7 +485,8 @@ def main() -> int:
         item = auction_item(row)
         doc = load_json(doc_path(row.get("사건키", ""))) if row.get("사건키") else {}
         item["analysis"] = analyze(doc) if doc else None  # 법원 문서 분석(이름 없는 요약만)
-        item["appraisal"] = appraisal_summary(row.get("사건키", ""))  # 감정평가서 Chatty 분석(사람이 PDF 를 넣은 물건만)
+        # 감정평가서 Chatty 분석(사람이 PDF 를 넣은 물건만) — 감정가 숫자 칸(appraisal)과 이름이 겹쳐 감정가가 지워지던 것(2026-12-04)
+        item["appraisalDoc"] = appraisal_summary(row.get("사건키", ""))
         auction.append(item)
     # 가격 분석(2026-12-02 알파): 대지지분·전용 평당가, 같은 구역 매물 대지 평당가 중앙값과 비교
     zone_medians = zone_land_medians((item.get("zoneName", ""), item.get("priceManwon"), (item["detail"] or {}).get("landShareSqm"))
