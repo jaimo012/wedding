@@ -366,7 +366,7 @@
     if (!syncReady()) return box;
     privateOf(card.id).then((realtor) => {
       if (!realtor || !realtor.realtorPhone) {
-        box.replaceChildren(el("p", { class: "memo-title", text: "중개사" }), el("p", { class: "hint", text: "이 매물은 잠긴 중개사 정보가 없어." }));
+        box.replaceChildren(el("p", { class: "memo-title", text: "중개사" }), el("p", { class: "hint", text: "중개사 정보를 아직 못 받았어 — '매물 보기'(네이버)에서 확인해. 다음 아침 갱신 때 채워져." }));
         return;
       }
       const W = window.WDVault, draft = smsDraft(card, realtor), sms = W.smsLink(realtor, draft);

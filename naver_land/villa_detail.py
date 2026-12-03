@@ -2,7 +2,7 @@
 
 흐름: candidates_latest.csv → 상세가 없거나 가격이 바뀌었거나 오래된 매물만 고른다 → /api/articles/{번호}
      → villa_detail_parse.summarize_detail → data/villa/details.json(매물번호 → 요약) 갱신.
-순서: 신규·변동 먼저, 그다음 구역 안·경계·초기 단계. 하루 상한(--limit)이 있어 처음 수천 건은 며칠에 나눠 받는다.
+순서: 추천 글·관심(검토·보류) 매물 먼저, 그다음 신규·변동, 그다음 구역 안·경계·초기 단계. 하루 상한(--limit)이 있어 처음 수천 건은 며칠에 나눠 받는다.
 차단 대응: 요청 사이 2.5~4초, 100건마다 20초 쉼, 429 면 즉시 전체 중단(받은 것까지는 저장).
 
 실행: .venv\\Scripts\\python.exe -m naver_land.villa_detail [--limit 1200] [--headed]
@@ -36,6 +36,7 @@ REST_SEC = 20
 EXIT_OK, EXIT_NO_INPUT, EXIT_RATE_LIMITED = 0, 1, 3
 STAGE_PRIORITY = {"초기": 0, "": 1, "중기": 2, "후기": 3}
 ZONE_PRIORITY = {"안": 0, "경계": 1, "초기구역 같은 동": 2, "재개발닷컴 확인": 3}
+WATCH_DECISIONS = frozenset({"검토", "보류"})
 
 log = logging.getLogger("villa_detail")
 
@@ -77,10 +78,35 @@ def needs_fetch(row: dict[str, str], cached: dict[str, Any] | None, today: date,
     return age_days(cached, today) >= refresh_days
 
 
-def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], today: date, limit: int) -> list[dict[str, str]]:
-    """받을 매물을 고른다. 신규·변동 → 구역 단계·판정 순."""
+def watched_ids(project_root: Path = PROJECT_ROOT) -> set[str]:
+    """추천 글에 실린 매물 + 알파가 '검토'·'보류'로 둔 매물 — 중개사 연락처가 바로 필요한 것들.
+    파일이 없거나 깨졌으면 빈 집합(순서만 바뀌는 보조 정보라 실패해도 수집은 계속한다)."""
+    ids: set[str] = set()
+    for path in (project_root / "data" / "recommend").glob("*.json"):
+        try:
+            cards = json.loads(path.read_text(encoding="utf-8")).get("cards", [])
+        except (OSError, json.JSONDecodeError, AttributeError) as error:
+            log.warning("추천 글을 못 읽음(%s): %s", path.name, error)
+            continue
+        ids |= {str(card.get("id", "")).removeprefix("v:") for card in cards}
+    try:
+        rows = json.loads((project_root / "data" / "feedback_cache.json").read_text(encoding="utf-8")).get("rows", [])
+    except (OSError, json.JSONDecodeError, AttributeError):
+        rows = []
+    ids |= {str(r.get("id", ""))[2:] for r in rows if str(r.get("id", "")).startswith("v:") and r.get("decision") in WATCH_DECISIONS}
+    ids.discard("")
+    return ids
+
+
+def pick_targets(rows: list[dict[str, str]], details: dict[str, Any], today: date, limit: int,
+                 watched: set[str] | None = None) -> list[dict[str, str]]:
+    """받을 매물을 고른다. 추천·관심 매물 → 신규·변동 → 구역 단계·판정 순.
+    추천·관심 매물을 맨 앞에 두는 이유: 중개사 정보 없이 받은 옛 상세(2026-12-01 초기 1,018건)가 새 매물에 밀려
+    대조 89 같은 임장 후보의 문자·연락처 칸이 비었다(2026-12-03 알파 '여긴 왜 문자랑 중개사 정보가 없지')."""
+    watched = watched or set()
     todo = [r for r in rows if r.get("매물번호") and needs_fetch(r, details.get(str(r["매물번호"])), today)]
     todo.sort(key=lambda r: (
+        0 if str(r["매물번호"]) in watched else 1,
         0 if (r.get("신규") == "Y" or r.get("변동")) else 1,
         0 if str(r["매물번호"]) not in details else 1,  # 처음 받는 것 먼저
         STAGE_PRIORITY.get(r.get("단계구분", ""), 1),
@@ -141,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
         rows = [r for r in rows if str(r.get("매물번호")) in wanted]
     details = load_details()
     today = date.today()
-    targets = pick_targets(rows, details, today, args.limit)
+    targets = pick_targets(rows, details, today, args.limit, watched_ids())
     log.info("[상세] 후보 %d건 중 받을 것 %d건(상한 %d) / 이미 있는 것 %d건", len(rows), len(targets), args.limit, len(details))
     if not targets:
         return EXIT_OK

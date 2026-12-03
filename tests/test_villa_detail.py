@@ -171,6 +171,14 @@ class TargetTest(unittest.TestCase):
         picked = pick_targets(rows, {}, date(2026, 12, 10), limit=3)
         self.assertEqual([r["매물번호"] for r in picked], ["c", "b", "d"])
 
+    def test_watched_listing_first_even_if_old(self):
+        # 2026-12-03: 중개사 정보 없이 받은 옛 상세가 새 매물에 밀려 임장 후보의 문자·연락처 칸이 비었다
+        rows = [{"매물번호": "new", "가격(만원)": "1", "신규": "Y", "구역판정": "안"},
+                {"매물번호": "old", "가격(만원)": "1", "구역판정": "경계"}]
+        details = {"old": {"가격": "1", "받은날": "2026-12-01", "원본": {"articleDetail": {}}}}
+        picked = pick_targets(rows, details, date(2026, 12, 3), limit=1, watched={"old"})
+        self.assertEqual([r["매물번호"] for r in picked], ["old"])
+
 
 if __name__ == "__main__":
     unittest.main()
