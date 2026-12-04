@@ -124,6 +124,8 @@
   /** 빠진 이유(없으면 ""). 내가 제외 > 구역 제외(철회·보존형) > 구역 밖 > 상세 분석 탈락 > 1차 탈락 순으로 하나만. */
   function outReason(item) {
     if (decisionOf(item) === DROP) return "내가 제외";
+    // 내가 검토·보류로 둔 건 자동 판정(구역 밖·1차 탈락 등)이 있어도 빼지 않는다(2026-12-04 알파: 면목 402가 '1차 탈락'으로 숨음)
+    if (decisionOf(item) === PICK || decisionOf(item) === HOLD) return "";
     if (item.outReason) return item.outReason; // 구역 철회·보존형 사업(config/zone_notes.json, recommend_rules.zone_flags)
     if (item.zone === "밖") return "구역 밖";
     if (detailStatusOf(item) === "탈락") {
