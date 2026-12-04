@@ -49,7 +49,8 @@ DROP_DECISIONS = frozenset({"제외", "탈락"})
 def latest_rows(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """매물ID → 가장 마지막 피드백 행. 'at'(받은 시각) 순서를 따른다."""
     latest: dict[str, dict[str, Any]] = {}
-    for row in sorted(rows, key=lambda r: str(r.get("at") or "")):
+    # 시트 'at' 은 날짜까지만 남는다. 같은 날이면 사람 판단이 Chatty 대리 입력보다 우선한다(2026-12-04: 50769 알파 '제외'가 Chatty '검토'에 덮임).
+    for row in sorted(rows, key=lambda r: (str(r.get("at") or ""), not str(r.get("who") or "").startswith("Chatty"))):
         latest[str(row.get("id"))] = row
     return latest
 

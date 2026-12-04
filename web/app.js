@@ -690,12 +690,42 @@
     try {
       const { rows } = await callSheet({ action: "list" });
       others = {};
-      for (const row of rows || []) if (row.who !== sync.who) (others[row.id] = others[row.id] || []).push(row);
+      const mine = {};
+      for (const row of rows || []) {
+        if (row.who === sync.who) mine[row.id] = row;
+        else (others[row.id] = others[row.id] || []).push(row);
+      }
+      restoreMine(mine);
       $("#syncState").textContent = `로그인됨 · ${sync.who}`;
       refresh();
     } catch (error) {
       $("#syncState").textContent = "시트 연결 실패 — 다시 로그인해 줘";
     }
+  }
+  // 시트 날짜('2026-12-03T15:00:00.000Z' = 한국 12-04 0시) → '2026-12-04'
+  const sheetDateText = (value) => {
+    const time = Date.parse(value);
+    if (Number.isNaN(time)) return String(value || "").slice(0, 10) || todayText();
+    return new Date(time + 9 * 3600000).toISOString().slice(0, 10);
+  };
+  /* 내 판단을 시트에서 받아 이 브라우저에 채운다(2026-12-04 알파: PC 에서 남긴 판단이 휴대폰에 없음).
+     시트가 기준이다. 단 아직 시트에 못 보낸 이 브라우저의 변경(pending)은 덮지 않는다. */
+  function restoreMine(mine) {
+    let changed = false;
+    for (const [id, row] of Object.entries(mine)) {
+      if (sync.pending.includes(id)) continue;
+      const state = LEGACY_STATE[row.decision] || row.decision || "";
+      const reasons = Array.isArray(row.reasons) ? row.reasons : String(row.reasons || "").split(/\s*,\s*/).filter(Boolean);
+      if (!state && !reasons.length) delete review[id];
+      else review[id] = { ...(review[id] || {}), state, reasons, at: sheetDateText(row.at), title: row.title || review[id]?.title || "", kind: row.kind || review[id]?.kind || "" };
+      if (row.note) notes[id] = row.note; else delete notes[id];
+      if (state === PICK && !fav[id]) fav[id] = { at: sheetDateText(row.at), title: row.title || "" };
+      changed = true;
+    }
+    if (!changed) return;
+    save(STORE.review, review);
+    save(STORE.notes, notes);
+    save(STORE.fav, fav);
   }
   async function setupSync() {
     if (!FEEDBACK_URL) { toast("시트 주소가 아직 없어 — Chatty 가 배포하면 켜져"); return; }
