@@ -293,7 +293,17 @@ def appraisal_summary(case_key: str) -> dict[str, Any] | None:
         return None
     return {"read": entry.get("읽은날", ""), "baseDate": entry.get("감정기준시점", ""), "value": entry.get("감정가", ""),
             "split": entry.get("토지건물", ""), "building": entry.get("건물상태", ""), "comparables": entry.get("비교사례", ""),
-            "risks": entry.get("주의", []), "goods": entry.get("좋은점", []), "summary": entry.get("한줄평", "")}
+            "risks": entry.get("주의", []), "goods": entry.get("좋은점", []), "summary": entry.get("한줄평", ""),
+            "hasMoney": bool(entry.get("자금"))}  # 자금(대출·현금) 숫자는 잠긴 조각으로만 — appraisal_money
+
+
+def appraisal_money(case_key: str) -> list[str]:
+    """감정 분석 JSON 의 '자금'(대출·현금 계획). 공개 data.json 에 넣지 않고 잠긴 조각 파일로만 싣는다(2026-12-04 알파 '다 넣어줘')."""
+    if not case_key:
+        return []
+    entry = load_json(PROJECT_ROOT / "data" / "auction" / "appraisal" / f"{case_key.replace('#', '_')}.json")
+    money = entry.get("자금", []) if entry else []
+    return [str(line) for line in money] if isinstance(money, list) else [str(money)]
 
 
 def read_lines(path: Path) -> list[str]:
@@ -525,6 +535,10 @@ def main() -> int:
         if item["detail"] and item["detail"].get("headline"):
             item["detail"]["headline"] = mask_contacts(item["detail"]["headline"])
         item["feature"] = mask_contacts(item.get("feature", ""))
+    for item in auction:  # 경매 자금 계획(대출·현금)은 로그인한 브라우저만 — 상세를 열 때 조각에서 푼다
+        money = appraisal_money(item.get("caseKey", "") or item["id"].split(":", 1)[-1])
+        if money and sealer:
+            shards.setdefault(shard_of(item["id"]), {})[item["id"]] = sealer.seal(json.dumps({"money": money}, ensure_ascii=False))
     fill_hidden_lots(villa, lots, addresses)
     write_private_shards(shards)
     write_login()

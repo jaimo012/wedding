@@ -1116,7 +1116,16 @@
       },
     });
     if (ap) {
+      // 자금(대출·현금) 계획은 잠긴 조각에만 있다 — 로그인한 브라우저에서 상세를 열 때 푼다(2026-12-04 알파 '다 넣어줘')
+      let money = null;
+      if (ap.hasMoney) {
+        money = el("div", { class: "note", text: syncReady() ? "자금 계획 불러오는 중…" : "자금 계획(대출·현금)은 로그인하면 보여." });
+        if (syncReady()) privateOf(item).then((p) => {
+          money.textContent = p?.money?.length ? `자금 계획: ${p.money.join(" · ")}` : "자금 계획을 못 풀었어 — 다시 로그인해 줘.";
+        });
+      }
       return section(`감정평가서 — Chatty 분석${ap.read ? ` (${ap.read})` : ""}`,
+        money,
         ap.risks?.length ? el("div", { class: "note warn-note", text: `주의: ${ap.risks.join(" · ")}` }) : null,
         ap.goods?.length ? el("div", { class: "note good-note", text: `좋은 점: ${ap.goods.join(" · ")}` }) : null,
         kv([["감정 기준시점", ap.baseDate], ["감정가", ap.value], ["토지·건물", ap.split], ["건물 상태", ap.building],
