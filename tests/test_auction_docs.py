@@ -143,5 +143,93 @@ class AuctionDocTest(unittest.TestCase):
         self.assertEqual(result["status"], "탈락")
 
 
+
+MULTI_LOT_SURVEY = """현황조사서
+1. 부동산의 점유관계
+소재지,점유관계,기타 을(를) 나타낸 표
+소재지
+\t1. 경기도 구리시 수택동 684-18 에이동 2층201호
+
+점유관계
+\t임차인(별지)점유
+
+소재지,점유관계,기타 을(를) 나타낸 표
+소재지
+\t2. 경기도 구리시 수택동 684-18 에이동 4층401호
+
+점유관계
+\t임차인(별지)점유
+
+기타
+\t
+페문부재로 현장에서 아무도 만나지 못하여
+
+소재지,점유관계,기타 을(를) 나타낸 표
+소재지
+\t3. 경기도 구리시 수택동 684-18 에이동 5층501호
+
+점유관계
+\t미상
+
+기타
+\t
+교회로 쓰고 있다고 함
+
+2. 부동산의 현황
+목록 3은 교회로 이용 중
+
+임대차관계 조사서
+[소재지] 1. 경기도 구리시 수택동 684-18 에이동 2층201호
+
+1
+\t
+점유인
+\tOOO\t
+당사자구분
+\t임차인
+
+전입일자
+\t2025.10.21.\t
+[소재지] 2. 경기도 구리시 수택동 684-18 에이동 4층401호
+
+1
+\t
+점유인
+\tOOO\t
+당사자구분
+\t임차인
+
+보증(전세)금
+\t\t
+전입일자
+\t2023.04.27.\t
+2. 기타
+목록 1의 임차인은 월세
+"""
+MULTI_LOT_SPEC = "부동산 및 감정평가액 최선순위\n별지 기재와 같음 2023.6.26. 근저당권\n조사된 임차내역없음\n비고란\n"
+
+
+class MultiLotSurveyTest(unittest.TestCase):
+    """한 사건에 호실이 여럿이면 이 물건 호실의 점유·임차인만 본다(2026-12-04 2026타경20002 물건3 오판)."""
+
+    def test_other_unit_tenant_not_attached(self):
+        doc = {"사건화면": "", "현황조사서": MULTI_LOT_SURVEY, "명세서상태": "열람", "매각물건명세서": MULTI_LOT_SPEC,
+               "주소": "경기도 구리시 수택동 684-18 에이동 5층501호"}
+        result = analyze(doc)
+        self.assertEqual(result["tenants"], [])
+        self.assertEqual(result["occupancy"], "미상")
+        self.assertFalse(result["drops"])
+
+    def test_own_unit_senior_tenant_still_dropped(self):
+        doc = {"사건화면": "", "현황조사서": MULTI_LOT_SURVEY, "명세서상태": "열람", "매각물건명세서": MULTI_LOT_SPEC,
+               "주소": "경기도 구리시 수택동 684-18 에이동 4층401호"}
+        result = analyze(doc)
+        self.assertEqual([t["전입일"] for t in result["tenants"]], ["2023-04-27"])
+        self.assertTrue(result["drops"])
+
+    def test_unknown_address_keeps_everything(self):
+        doc = {"사건화면": "", "현황조사서": MULTI_LOT_SURVEY, "명세서상태": "열람", "매각물건명세서": MULTI_LOT_SPEC, "주소": ""}
+        self.assertEqual(len(analyze(doc)["tenants"]), 2)
+
 if __name__ == "__main__":
     unittest.main()

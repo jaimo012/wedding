@@ -83,7 +83,10 @@ def write_auction_texts(candidates: list[dict[str, str]]) -> int:
         for key in ("사건화면", "현황조사서", "매각물건명세서"):
             if doc.get(key):
                 (folder / f"{key}.txt").write_text(doc[key], encoding="utf-8")
-        private = {"임차인": tenants_with_names(doc.get("현황조사서", "")), "받은날": doc.get("받은날", "")}
+        from auction.doc_analysis import survey_for_item
+
+        survey = survey_for_item(doc.get("현황조사서", ""), doc.get("주소", ""))
+        private = {"임차인": tenants_with_names(survey), "받은날": doc.get("받은날", "")}
         (folder / "private.json").write_text(json.dumps(private, ensure_ascii=False, indent=1), encoding="utf-8")
         count += 1
     return count

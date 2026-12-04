@@ -54,6 +54,43 @@ def parse_case(text: str) -> dict[str, Any]:
     }
 
 
+_SURVEY_LOT = re.compile(r"(?:^|\n)소재지\n\t?(\d+)\.\s*([^\n]*)")
+_SURVEY_TENANT_LOT = re.compile(r"\[소재지\]\s*(\d+)\.\s*([^\n]*)")
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[\s,]", "", text or "")
+
+
+def survey_for_item(text: str, address: str) -> str:
+    """한 사건에 목록(호실)이 여럿이면 현황조사서에서 이 물건 주소의 점유관계·임대차 부분만 남긴다.
+    2026-12-04: 2026타경20002 물건3(501호)에 다른 호실(401호) 임차인이 붙어 '선순위 임차인' 오판.
+    목록이 하나뿐이거나 주소가 어느 목록과도 안 맞으면 원문 그대로(안전한 쪽 — 임차인을 덜 보지 않는다)."""
+    lots = {number: _compact(place) for number, place in _SURVEY_LOT.findall(text or "")}
+    target = _compact(address)
+    mine = {number for number, place in lots.items() if target and (place == target or place.endswith(target) or target.endswith(place))}
+    if len(lots) < 2 or not mine:
+        return text or ""
+    parts: list[str] = []
+    occupancy_starts = [m for m in _SURVEY_LOT.finditer(text)]
+    for index, match in enumerate(occupancy_starts):
+        if match.group(1) not in mine:
+            continue
+        end = occupancy_starts[index + 1].start() if index + 1 < len(occupancy_starts) else len(text)
+        section = text[match.start():end]
+        cut = section.find("2. 부동산의 현황")
+        parts.append(section[:cut] if cut >= 0 else section)
+    tenant_starts = [m for m in _SURVEY_TENANT_LOT.finditer(text)]
+    for index, match in enumerate(tenant_starts):
+        if match.group(1) not in mine:
+            continue
+        end = tenant_starts[index + 1].start() if index + 1 < len(tenant_starts) else len(text)
+        section = text[match.start():end]
+        cut = section.find("\n2. 기타")
+        parts.append(section[:cut] if cut >= 0 else section)
+    return "\n".join(parts)
+
+
 def parse_survey(text: str) -> dict[str, Any]:
     """현황조사서 글자 → 점유관계·폐문부재·임차인 목록(전입일·보증금·확정일자)."""
     occupancy = _field(text, "점유관계")
@@ -103,7 +140,7 @@ def analyze(doc: dict[str, Any]) -> dict[str, Any]:
     if doc.get("오류"):
         return {"status": "분석 전", "checks": [f"법원 문서 수집 실패: {doc['오류']}"], "drops": [], "goods": []}
     case = parse_case(doc.get("사건화면", ""))
-    survey = parse_survey(doc.get("현황조사서", ""))
+    survey = parse_survey(survey_for_item(doc.get("현황조사서", ""), doc.get("주소", "")))
     spec = parse_spec(doc.get("매각물건명세서", "")) if doc.get("매각물건명세서") else None
     drops: list[str] = []
     checks: list[str] = []
@@ -146,6 +183,8 @@ def analyze(doc: dict[str, Any]) -> dict[str, Any]:
         checks.append(f"재매각(전 낙찰자 대금미납) — 보증금 20%, 미납 이유 확인 · 최근 {case['최근입찰']}")
     if survey["폐문부재"] and not survey["소유자점유"]:
         checks.append("현황조사 때 폐문부재 — 점유자 미확인, 명도 난이도 확인")
+    elif "미상" in survey["점유관계"]:
+        checks.append("점유관계 미상 — 누가 쓰는지 현장 확인, 명도 난이도 확인")
     risky = [r for r in RISK_ROLES if case["당사자"].get(r)]
     if risky:
         checks.append(f"당사자에 {', '.join(risky)} — 인수 여부 확인")
