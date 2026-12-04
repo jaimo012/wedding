@@ -124,9 +124,10 @@
   /** 빠진 이유(없으면 ""). 내가 제외 > 구역 제외(철회·보존형) > 구역 밖 > 상세 분석 탈락 > 1차 탈락 순으로 하나만. */
   function outReason(item) {
     if (decisionOf(item) === DROP) return "내가 제외";
+    // 구역 메모 제외는 알파가 대화로 정한 판단이다 — 예전에 '검토'로 둔 물건이라도 뺀다(2026-12-04: 신사 50248·아현1이 '검토'로 다시 보임)
+    if (item.outReason) return item.outReason; // 구역 철회·보존형 사업(config/zone_notes.json, recommend_rules.zone_flags)
     // 내가 검토·보류로 둔 건 자동 판정(구역 밖·1차 탈락 등)이 있어도 빼지 않는다(2026-12-04 알파: 면목 402가 '1차 탈락'으로 숨음)
     if (decisionOf(item) === PICK || decisionOf(item) === HOLD) return "";
-    if (item.outReason) return item.outReason; // 구역 철회·보존형 사업(config/zone_notes.json, recommend_rules.zone_flags)
     if (item.zone === "밖") return "구역 밖";
     if (detailStatusOf(item) === "탈락") {
       const first = (analysisOf(item)?.drops || [])[0];
@@ -693,11 +694,13 @@
       const { rows } = await callSheet({ action: "list" });
       others = {};
       const mine = {};
+      const proxy = {};
       for (const row of rows || []) {
         if (row.who === sync.who) mine[row.id] = row;
+        else if (row.who === `Chatty(${sync.who} 지시)`) proxy[row.id] = row;
         else (others[row.id] = others[row.id] || []).push(row);
       }
-      restoreMine(mine);
+      restoreMine(mergeProxy(mine, proxy));
       $("#syncState").textContent = `로그인됨 · ${sync.who}`;
       refresh();
     } catch (error) {
@@ -710,6 +713,20 @@
     if (Number.isNaN(time)) return String(value || "").slice(0, 10) || todayText();
     return new Date(time + 9 * 3600000).toISOString().slice(0, 10);
   };
+  /* Chatty 가 대화에서 내 지시로 대신 넣은 판단('Chatty(알파 지시)')도 내 판단으로 본다(2026-12-04: 신사 50248 최종 탈락이 보드에서 '검토'로 남음).
+     더 늦은 날짜가 이긴다. 시트 날짜는 하루 단위라 같은 날이면 더 엄격한 판단(제외 > 보류 > 검토)이 이긴다. 내 의견 글은 내 행 것을 지킨다. */
+  const STRICTNESS = { 제외: 3, 탈락: 3, 보류: 2, 검토: 1 };
+  function mergeProxy(mine, proxy) {
+    const merged = { ...mine };
+    for (const [id, row] of Object.entries(proxy)) {
+      const own = mine[id];
+      if (!own) { merged[id] = row; continue; }
+      const ownTime = Date.parse(own.at) || 0, proxyTime = Date.parse(row.at) || 0;
+      const proxyWins = proxyTime > ownTime || (proxyTime === ownTime && (STRICTNESS[row.decision] || 0) > (STRICTNESS[own.decision] || 0));
+      if (proxyWins) merged[id] = { ...row, note: own.note || row.note };
+    }
+    return merged;
+  }
   /* 내 판단을 시트에서 받아 이 브라우저에 채운다(2026-12-04 알파: PC 에서 남긴 판단이 휴대폰에 없음).
      시트가 기준이다. 단 아직 시트에 못 보낸 이 브라우저의 변경(pending)은 덮지 않는다. */
   function restoreMine(mine) {

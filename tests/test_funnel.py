@@ -63,6 +63,14 @@ class LatestRowsTest(unittest.TestCase):
         self.assertEqual(funnel.latest_decisions(rows)["a:1"], "제외")
         self.assertEqual(funnel.latest_decisions(list(reversed(rows)))["a:1"], "제외")
 
+    def test_same_day_stricter_chatty_beats_human(self):
+        rows = [
+            {"id": "a:3", "who": "알파", "decision": "검토", "at": "2026-12-03T15:00:00.000Z"},
+            {"id": "a:3", "who": "Chatty(알파 지시)", "decision": "제외", "at": "2026-12-03T15:00:00.000Z"},
+        ]
+        self.assertEqual(funnel.latest_decisions(rows)["a:3"], "제외")
+        self.assertEqual(funnel.latest_decisions(list(reversed(rows)))["a:3"], "제외")
+
     def test_newer_chatty_still_wins(self):
         rows = [
             {"id": "a:2", "who": "알파", "decision": "보류", "at": "2026-12-02T15:00:00.000Z"},

@@ -44,13 +44,16 @@ _FEEDBACK_READ_THIS_RUN = False
 
 # 내 판단 3단계(2026-12-02 알파): 검토 / 보류 / 제외. 예전 시트 행의 '탈락'도 제외로 본다.
 DROP_DECISIONS = frozenset({"제외", "탈락"})
+_STRICTNESS: dict[str, int] = {"제외": 3, "탈락": 3, "보류": 2, "검토": 1}
 
 
 def latest_rows(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """매물ID → 가장 마지막 피드백 행. 'at'(받은 시각) 순서를 따른다."""
     latest: dict[str, dict[str, Any]] = {}
-    # 시트 'at' 은 날짜까지만 남는다. 같은 날이면 사람 판단이 Chatty 대리 입력보다 우선한다(2026-12-04: 50769 알파 '제외'가 Chatty '검토'에 덮임).
-    for row in sorted(rows, key=lambda r: (str(r.get("at") or ""), not str(r.get("who") or "").startswith("Chatty"))):
+    # 시트 'at' 은 날짜까지만 남는다. 같은 날이면 더 엄격한 판단(제외 > 보류 > 검토)이 이기고, 그것도 같으면 사람 판단이 Chatty 대리 입력보다 우선한다.
+    # 2026-12-04: 50769 알파 '제외'가 Chatty '검토'에 덮임 / 50248 Chatty '최종 탈락'이 알파 '검토'에 덮임.
+    for row in sorted(rows, key=lambda r: (str(r.get("at") or ""), _STRICTNESS.get(str(r.get("decision") or ""), 0),
+                                           not str(r.get("who") or "").startswith("Chatty"))):
         latest[str(row.get("id"))] = row
     return latest
 
