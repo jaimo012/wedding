@@ -203,8 +203,9 @@
   }
   const GUESS_MARK = " (추정)"; // 좌표로 찾은 번지 표시(publish_site.fill_hidden_lots)
   /** {text, full, guess} — 좌표 추정 번지는 끝 표시를 떼고 guess 로 알려 준다. */
+  const publicAddresses = {}; // 경매 주소는 법원 공개라 로그인 없이 그대로 보여 준다(2026-12-07 알파)
   function addressInfo(id, fallback) {
-    const raw = addresses[id] || "";
+    const raw = addresses[id] || publicAddresses[id] || "";
     const guess = raw.endsWith(GUESS_MARK);
     return { text: raw ? (guess ? raw.slice(0, -GUESS_MARK.length) : raw) : fallback, full: Boolean(raw), guess };
   }
@@ -441,6 +442,7 @@
 
   function renderCard(card, post) {
     const isAuction = card.kind === "auction"; // 경매 카드(2026-12-07 알파 '경매도 게시판에') — 주소는 법원 공개
+    if (isAuction && card.auction?.address) publicAddresses[card.id] = card.auction.address;
     cardIndex[card.id] = { kind: isAuction ? "auction" : "villa", title: card.title, region: card.region, price: card.price, areaSqm: Number(card.home.area) || "",
       floor: card.home.floor, zone: card.zoneVerdict || "안", zoneName: card.zone.name, stageClass: card.zone.stage,
       autoVerdict: `추천 ${post.id || post.date} ${card.tier}군 · ${card.verdict || "결론 전"}`, link: card.link, stillListed: true };
@@ -468,7 +470,6 @@
       isAuction ? null : realtorBox(card, post),
       el("dl", { class: "facts" }, [
         isAuction ? row("경매", `${card.auction.court} ${card.auction.case} (물건 ${card.auction.item}) · 매각기일 ${card.auction.saleDate} · 감정 ${eok(card.auction.appraisal)} · ${card.auction.status}`) : null,
-        isAuction ? row("주소", card.auction.address) : null,
         row("집", `전용 ${h.area}㎡ · 방 ${h.rooms ?? "?"} · 욕실 ${h.baths ?? "?"} · ${h.dir || "향 ?"} · ${h.floor}층 · 엘베 ${elevator}`),
         row("건물", `${b.year || "?"}년 · ${b.structure || "구조 ?"} · ${b.households ?? "?"}세대 · 주차 ${parking} · 지분 ${b.share ?? "?"}㎡`),
         row("위치", `${p.station || "역 ?"} ${p.dist || "?"}m · 역보다 ${p.climb || "?"}m${p.accessNote ? ` · ${p.accessNote}` : ""}`),
