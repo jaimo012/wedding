@@ -440,8 +440,9 @@
   }
 
   function renderCard(card, post) {
-    cardIndex[card.id] = { kind: "villa", title: card.title, region: card.region, price: card.price, areaSqm: Number(card.home.area) || "",
-      floor: card.home.floor, zone: "안", zoneName: card.zone.name, stageClass: card.zone.stage,
+    const isAuction = card.kind === "auction"; // 경매 카드(2026-12-07 알파 '경매도 게시판에') — 주소는 법원 공개
+    cardIndex[card.id] = { kind: isAuction ? "auction" : "villa", title: card.title, region: card.region, price: card.price, areaSqm: Number(card.home.area) || "",
+      floor: card.home.floor, zone: card.zoneVerdict || "안", zoneName: card.zone.name, stageClass: card.zone.stage,
       autoVerdict: `추천 ${post.id || post.date} ${card.tier}군 · ${card.verdict || "결론 전"}`, link: card.link, stillListed: true };
     const h = card.home, b = card.building, p = card.place;
     const elevator = h.elevator === 0 || h.elevator === "0" ? "없음" : h.elevator ? "있음" : "?";
@@ -460,12 +461,14 @@
       addressLine(card.id, `${card.region} ${card.title.split(" ").pop()}`.replace("서울시", "서울특별시")),
       card.line ? el("p", { class: "rc-line", text: card.line }) : null,
       el("div", { class: "links" }, [
-        safeUrl(card.link) ? el("a", { class: "btn", href: card.link, target: "_blank", rel: "noopener", text: "매물 보기" }) : null,
+        safeUrl(card.link) ? el("a", { class: "btn", href: card.link, target: "_blank", rel: "noopener", text: isAuction ? "법원 경매 검색" : "매물 보기" }) : null,
         safeUrl(card.roadview) ? el("a", { class: "btn ghost", href: card.roadview, target: "_blank", rel: "noopener", text: "로드뷰" }) : null,
       ]),
       el("div", { class: "json-row" }, [kakaoButton(card), copyJsonButton("이 매물 JSON 복사", () => cardJson(card, post))]),
-      realtorBox(card, post),
+      isAuction ? null : realtorBox(card, post),
       el("dl", { class: "facts" }, [
+        isAuction ? row("경매", `${card.auction.court} ${card.auction.case} (물건 ${card.auction.item}) · 매각기일 ${card.auction.saleDate} · 감정 ${eok(card.auction.appraisal)} · ${card.auction.status}`) : null,
+        isAuction ? row("주소", card.auction.address) : null,
         row("집", `전용 ${h.area}㎡ · 방 ${h.rooms ?? "?"} · 욕실 ${h.baths ?? "?"} · ${h.dir || "향 ?"} · ${h.floor}층 · 엘베 ${elevator}`),
         row("건물", `${b.year || "?"}년 · ${b.structure || "구조 ?"} · ${b.households ?? "?"}세대 · 주차 ${parking} · 지분 ${b.share ?? "?"}㎡`),
         row("위치", `${p.station || "역 ?"} ${p.dist || "?"}m · 역보다 ${p.climb || "?"}m${p.accessNote ? ` · ${p.accessNote}` : ""}`),
@@ -475,7 +478,7 @@
         row("입주", `세입자 ${card.moveIn.tenant} · 입주 가능 ${card.moveIn.when} · ${card.moveIn.verdict}`),
         row("입주 근거", card.moveIn.basis),
         row("가격 분석", card.value?.text),
-        row("예산", card.budget === "빠듯" ? "빠듯 — 예산 상한 근처" : "여유"),
+        row("예산", card.budget === "빠듯" ? "빠듯 — 예산 상한 근처" : card.budget === "여유" ? "여유" : card.budget || "?"),
       ]),
       card.memo ? el("div", { class: "memo" }, [el("p", { class: "memo-title", text: "Chatty 조사 메모" }), richText(card.memo)]) : null,
       ...answerThread(card.answers || []),
