@@ -48,6 +48,8 @@ def checks(card: dict[str, Any]) -> list[str]:
         items.append("입주 칸에 날짜가 있음 — 세입자인지 매도인이 사는지 중개사에 확인")
     if card["매수제한"] == "조건부":
         items.append("조합설립인가 예정 시기 — 우리 잔금·등기가 먼저 끝나는지(구청·추진위)")
+    if card.get("구역", {}).get("이름") and not card.get("세대수앎", True):
+        items.append("구역 세대수(기존·계획) — 계획 1,000 미만이면 감점·500 미만 제외(알파 기준), 재개발닷컴·구청 고시")
     items += ["권리산정기준일(구청) · 등기부·건축물대장(위반건축물) · 은행 감정가와 대출 한도",
               "같은 구역 최근 실거래 대비 호가"]
     return list(dict.fromkeys(items))

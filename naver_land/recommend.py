@@ -26,6 +26,8 @@ from naver_land.recommend_card import TIER_NAMES, render_report
 from naver_land.recommend_post import next_post_id, save_post
 from naver_land.recommend_rules import (SALE_NO, cash_needed, cautions, small_land_caution, housing_problem, load_rules, region_tier, sale_rule, score_items,
                                         zone_flags)
+from naver_land.feedback_rules import load_candidates, old_building_item, stale_item
+from naver_land.zone_size import find_size, load_sizes, size_verdict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VILLA = PROJECT_ROOT / "data" / "villa"
@@ -34,6 +36,9 @@ REPORT_DIR = PROJECT_ROOT / "reports"
 log = logging.getLogger("recommend")
 UNCONFIRMED_CAUTION = ("구역 미확인 — 같은 동에 신통 후보지가 있을 뿐 이 집이 구역 안인지는 아직 몰라. "
                        "'주소 복사'로 재개발닷컴에서 확인해 줘(안/밖을 피드백 의견에 남기면 반영할게).")
+ZONE_SIZES = load_sizes()  # config/zone_size.json — 구역별 기존·계획 세대수(사람이 조사해 넣음)
+OLD_BUILDING_CAUTION = "1992년 이전 건물 — 실거주가 어려울 만큼 낡았을 수 있어. 현장에서 내부 노후부터 확인해(알파 기준)."
+EARLY_CANDIDATES = load_candidates()  # data/early/seoul_candidates.csv — 후보지 선정일(장기 미진 기준)
 
 
 def _json(path: Path) -> dict[str, Any]:
@@ -109,6 +114,18 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
     card["경고"] += zone_warnings  # 지주택·신탁 시행자 지정 등(config/zone_notes.json)
     card["가격분석"] = analyze(price, row.get("전용㎡"), detail.get("대지지분㎡"), (zone_medians or {}).get(zone["이름"]))
     card["점수항목"] = score_items(row, detail, card)
+    # 세대수는 이 집의 구역 글에서만 찾는다 — '같은 동 초기구역'만으로 남의 구역 숫자를 받으면 안 된다
+    zone_text = " ".join(str(v or "") for v in (row.get("지역"), row.get("동"), zone["이름"], zone["유형"], zone["단계"], row.get("구역명")))
+    size = size_verdict(find_size(zone_text, ZONE_SIZES), rules)  # 2026-12-07 알파: 계획·기존 세대수 기준
+    card["규모제외"], card["세대수앎"] = size.drop, size.known
+    if size.item:
+        card["점수항목"].append(size.item)
+    # 2026-12-07 알파 '2번 3번 반영': ② 선정 뒤 24개월+ 초기 단계 감점 ③ 1992년 이전 건물 감점(카드 위 경고도 짧게)
+    stale = stale_item(zone["이름"], zone["단계"], today, EARLY_CANDIDATES, rules)
+    old = old_building_item(year, detail.get("구조", ""), rules)
+    card["점수항목"] += [item for item in (stale, old) if item]
+    if old:
+        card["경고"].append(OLD_BUILDING_CAUTION)
     card["점수"] = sum(points for points, _ in card["점수항목"])
     return card
 
@@ -147,6 +164,8 @@ def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
     row = card["row"]
     if card.get("구역제외"):
         return "구역 제외(철회·보존형·작은 단독 사업)"
+    if card.get("규모제외"):
+        return "사업 규모 작음(세대수 기준)"
     if housing_problem(card["detail"]):
         return "주택 아님(근생·오피스텔)"
     if row.get("접근판정") == "탈락":
