@@ -2,7 +2,7 @@
 
 거르는 순서(하나라도 걸리면 뺀다. 뺀 이유별 개수는 보고서 맨 아래):
   내 판단 탈락 → 1차 탈락 → 내가 제외한 곳(같은 건물·구역·바로 옆, naver_land.excluded_places) → 최종 구역 '안' 아님(공공 데이터·재개발닷컴 하나라도 '안' 규칙) → 상세 탈락·미수집
-  → 역·언덕 탈락 → 매수가 상한 초과 → 1층 → 매수 제한 '불가'(도공복·조합설립 뒤 모아·가로 등) → 입주 '일정 밖'
+  → 역·언덕 탈락 → 매수가 상한 초과 → 1층 → 매수 제한 '불가'(도공복·조합설립 뒤 모아·가로 등) → 입주 '일정 밖' → 매도인이 세입자로 남는 조건
 남은 매물은 지역 군(서울 1군 → 은평·노원·성북·관악 2군 → 경기 3군) 먼저, 같은 군 안에서 점수(naver_land.recommend_rules.score_items) 순.
 판단(한 줄 결론·구역 조사)은 Chatty 가 카드를 보고 덧붙인다 — 여기서는 사실과 규칙 결과만 낸다.
 실행: .venv\\Scripts\\python.exe -m naver_land.recommend [--per-tier 3]  → reports/recommend_YYYY-MM-DD.md
@@ -24,10 +24,10 @@ from naver_land.move_in import move_in
 from naver_land.price_analysis import analyze, zone_land_medians
 from naver_land.recommend_card import TIER_NAMES, render_report
 from naver_land.recommend_post import next_post_id, save_post
-from naver_land.recommend_rules import (SALE_NO, cash_needed, cautions, small_land_caution, housing_problem, load_rules, region_tier, sale_rule, score_items,
-                                        zone_flags)
+from naver_land.recommend_rules import (SALE_NO, SELLER_STAYS_CAUTION, SELLER_STAYS_REASON, cash_needed, cautions, hill_caution, small_land_caution,
+                                        housing_problem, load_rules, region_tier, sale_rule, score_items, seller_stays, zone_flags)
 from naver_land.feedback_rules import load_candidates, old_building_item, stale_item
-from naver_land.zone_size import find_size, load_sizes, size_verdict
+from naver_land.zone_size import find_size, general_sale_item, load_sizes, size_verdict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 VILLA = PROJECT_ROOT / "data" / "villa"
@@ -109,6 +109,10 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
             "돈": cash_needed(price, year, rules), "입주": move_in(detail, date.fromisoformat(rules["입주마감"]), today),
             "비선호역": rules.get("비선호역", []), "로드뷰등급": roadview.get("등급", ""), "로드뷰평": roadview.get("평", ""), "피드백": feedback}
     card["경고"] = cautions(zone["이름"], zone["유형"], zone["단계"]) + small_land_caution(detail.get("대지지분㎡"), rules)
+    card["경고"] += hill_caution(row.get("역보다높이m"))  # 2026-12-10 알파 기준 ②
+    card["매도인잔류"] = seller_stays(detail)  # 2026-12-10 알파 기준 ①: '조건'은 drop_reason 이 뺀다
+    if card["매도인잔류"] == "선택":
+        card["경고"].append(SELLER_STAYS_CAUTION)
     text = " ".join(str(v or "") for v in (row.get("지역"), row.get("동"), zone["이름"], zone["유형"], zone["단계"], row.get("구역명"), row.get("구역단계"), row.get("같은동 초기구역")))
     card["구역제외"], zone_warnings = zone_flags(text, zone["이름"], zone["유형"])
     card["경고"] += zone_warnings  # 지주택·신탁 시행자 지정 등(config/zone_notes.json)
@@ -116,10 +120,15 @@ def build_card(row: dict[str, Any], detail: dict[str, Any], jaegebal: dict[str, 
     card["점수항목"] = score_items(row, detail, card)
     # 세대수는 이 집의 구역 글에서만 찾는다 — '같은 동 초기구역'만으로 남의 구역 숫자를 받으면 안 된다
     zone_text = " ".join(str(v or "") for v in (row.get("지역"), row.get("동"), zone["이름"], zone["유형"], zone["단계"], row.get("구역명")))
-    size = size_verdict(find_size(zone_text, ZONE_SIZES), rules)  # 2026-12-07 알파: 계획·기존 세대수 기준
+    size_entry = find_size(zone_text, ZONE_SIZES)
+    size = size_verdict(size_entry, rules)  # 2026-12-07 알파: 계획·기존 세대수 기준
     card["규모제외"], card["세대수앎"] = size.drop, size.known
     if size.item:
         card["점수항목"].append(size.item)
+    general = general_sale_item(size_entry, rules)  # 2026-12-07 알파: 일반분양 20% 미만 감점 + 경고
+    if general:
+        card["점수항목"].append(general)
+        card["경고"].append(general[1])
     # 2026-12-07 알파 '2번 3번 반영': ② 선정 뒤 24개월+ 초기 단계 감점 ③ 1992년 이전 건물 감점(카드 위 경고도 짧게)
     stale = stale_item(zone["이름"], zone["단계"], today, EARLY_CANDIDATES, rules)
     old = old_building_item(year, detail.get("구조", ""), rules)
@@ -179,6 +188,8 @@ def drop_reason(card: dict[str, Any], rules: dict[str, Any]) -> str:
         return "매수 제한 불가"
     if card["입주"]["입주판정"] == "일정 밖":
         return "입주 일정 밖"
+    if rules.get("매도인잔류제외", True) and card.get("매도인잔류") == "조건":
+        return SELLER_STAYS_REASON
     if rules.get("세입자제외", True) and card["입주"].get("세입자") == "있음" and not move_in_soon(card, rules):
         return "세입자 있음"  # 2026-12-03 알파: 세입자 있으면 빼되, 4개월 안에 들어갈 수 있으면 살린다
     if card["돈"]["남는현금"] < 0:
@@ -288,6 +299,43 @@ def one_per_zone(cards: list[dict[str, Any]], keep_all: bool = False) -> list[di
     return out
 
 
+def auction_picks(rules: dict[str, Any], today: date, quotas: dict[int, int], skip_decided: bool,
+                  only: set[str] | None) -> tuple[list[dict[str, Any]], Counter]:
+    """경매 추천 카드(2026-12-07 알파 '경매도 당연 포함') — 내 판단·군 기준은 매매와 같다."""
+    from funnel import latest_decisions, user_dropped_ids
+    from naver_land.kakao import KakaoGeocoder
+    from naver_land.recommend_auction import latest_candidates, load_rows, pick_auctions
+
+    tier_points = tier_station_points(rules)
+    geocoder = KakaoGeocoder()
+
+    def tier_of(region: str, lat: float | None, lng: float | None) -> int:
+        return region_tier(region, rules, station_distances({"위도": lat, "경도": lng}, tier_points))
+
+    def geocode(address: str) -> tuple[float, float] | None:
+        found = geocoder.geocode(address) if geocoder.ready else None
+        return (found["lat"], found["lng"]) if found else None
+
+    decisions = latest_decisions(_json(PROJECT_ROOT / "data" / "feedback_cache.json").get("rows", []))
+    try:
+        return pick_auctions(rules, today, quotas, tier_of, load_rows(latest_candidates()), user_dropped_ids(), decisions,
+                             skip_decided, only, geocode)
+    finally:
+        geocoder.save()
+
+
+def auction_report(cards: list[dict[str, Any]]) -> str:
+    """비공개 전체판 맨 아래 경매 절."""
+    lines = ["", "## 경매", ""]
+    if not cards:
+        return "\n".join(lines + ["- 이번 기준을 통과한 경매 없음(뺀 이유는 위 개수의 '경매:' 줄)", ""])
+    for card in cards:
+        info = card["auction"]
+        lines.append(f"- {card['tier']}군 {card['title']} · {info['court']} {info['case']}({info['item']}) · 매각기일 {info['saleDate']}"
+                     f" · 최저 {card['price']:,}만 · 감정 {info['appraisal']:,}만 · {card['zone']['name']} {card['zone']['stage']} · 예산 {card['budget']}")
+    return "\n".join(lines + [""])
+
+
 def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -311,11 +359,13 @@ def main(argv: list[str] | None = None) -> int:
     if only:
         quotas = {1: 99, 2: 99, 3: 99, 4: 99}
     cards, counts = pick(rules, today, quotas, args.skip_decided, only, args.unconfirmed)
+    auctions, auction_counts = auction_picks(rules, today, quotas, args.skip_decided, only)
+    counts.update({f"경매: {reason}": n for reason, n in auction_counts.items()})
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     out = REPORT_DIR / f"recommend_{today.isoformat()}.md"
-    out.write_text(render_report(cards, counts, rules, today), encoding="utf-8")
-    post = save_post(cards, counts, today, TIER_NAMES, next_post_id(today) if args.new_post else None, args.title)
-    log.info("[추천] %d건 → %s (비공개 전체판) · %s (게시판 글) / %s", len(cards), out, post, dict(counts))
+    out.write_text(render_report(cards, counts, rules, today) + auction_report(auctions), encoding="utf-8")
+    post = save_post(cards, counts, today, TIER_NAMES, next_post_id(today) if args.new_post else None, args.title, auctions)
+    log.info("[추천] 매매 %d건 · 경매 %d건 → %s (비공개 전체판) · %s (게시판 글) / %s", len(cards), len(auctions), out, post, dict(counts))
     return 0
 
 

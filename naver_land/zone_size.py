@@ -4,6 +4,8 @@
 계획을 모르고 기존(AS-IS) 세대수만 알면: 300 미만 제외, 300~499 감점.
 세대수 자료는 config/zone_size.json 에 사람이 조사해서 넣는다('포함' 낱말이 매물 글에 모두 있으면 그 구역).
 모아타운 전체 숫자밖에 없으면(범위 '모아타운 전체') 가점은 주지 않는다 — 실제로 들어가는 소구역은 그보다 작다.
+일반분양 비율(공급 세대 대비 %, '일반분양%' 칸)이 20% 미만이면 감점 + 경고(2026-12-07 알파 "해줘").
+  근거: 면목역세권 18%·은천2 2-3 17% 제외, 신림5 19.6% 보류 — 큰 사업은 남기려고 제외가 아니라 감점.
 """
 from __future__ import annotations
 
@@ -25,6 +27,8 @@ NOW_DROP_BELOW: int = 300    # 기존 이 미만이면 제외
 BONUS_POINTS: int = 2
 PENALTY_POINTS: int = -2
 WHOLE_TOWN = "모아타운 전체"
+GENERAL_SALE_PENALTY_BELOW: float = 20.0  # 일반분양이 공급 세대의 이 % 미만이면 감점
+GENERAL_SALE_PENALTY_POINTS: int = -2
 
 
 @dataclass(frozen=True)
@@ -100,3 +104,20 @@ def size_verdict(entry: Optional[dict[str, Any]], rules: Optional[dict[str, Any]
             return SizeVerdict(item=(limits["감점"], f"사업 규모 작은 편 — {label}(알파 기준 기존 500 미만 감점)"), known=True)
         return SizeVerdict(item=(0, f"{label} — 계획 세대수는 아직 모름"), known=True)
     return SizeVerdict()
+
+
+def general_sale_item(entry: Optional[dict[str, Any]], rules: Optional[dict[str, Any]] = None) -> Optional[tuple[int, str]]:
+    """일반분양 비율(공급 대비 %)이 기준 미만이면 감점 항목 (점수, 설명). 숫자를 모르거나 기준 이상이면 None."""
+    if not entry:
+        return None
+    try:
+        ratio = float(str(entry.get("일반분양%")).replace("%", ""))
+    except (TypeError, ValueError):
+        return None
+    custom = (rules or {}).get("일반분양기준") or {}
+    limit = float(custom.get("감점미만%", GENERAL_SALE_PENALTY_BELOW))
+    if ratio <= 0 or ratio >= limit:
+        return None
+    name = entry.get("이름") or " ".join(entry.get("포함", []))
+    points = int(custom.get("감점", GENERAL_SALE_PENALTY_POINTS))
+    return points, f"일반분양 적음 — {name} 일반분양이 공급의 {ratio:.0f}%(알파 기준 {limit:.0f}% 미만 감점): 분담금 완충이 적어"

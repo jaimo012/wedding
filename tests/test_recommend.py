@@ -182,6 +182,11 @@ class FeedbackRuleTest(unittest.TestCase):
         self.assertTrue(any("중도 하차" in c and "인가가 가까워" in c for c in soon))
         self.assertFalse(any("중도 하차" in t for _, t in self.base("중화6구역", "신속통합기획", "기획완료")))
 
+    def test_moa_town_subzone_caution(self):
+        found = cautions("면목동 139-52", "모아타운", "대상지선정")
+        self.assertTrue(any("초록 소구역" in c for c in found))
+        self.assertFalse(any("초록 소구역" in c for c in cautions("신림5구역", "신속통합기획", "기획완료")))
+
     def test_pre_review_caution(self):
         self.assertEqual(len(cautions("중동 112", "장기전세주택", "사전검토")), 1)
         self.assertEqual(cautions("중화6구역", "신속통합기획", "기획완료"), [])
@@ -366,3 +371,61 @@ class DecidedZoneTest(unittest.TestCase):
         self.assertFalse(decided_zone("4", {"위도": "37.5900", "경도": "126.9116"}, "성산동 160-4", [place]))
         generic = DroppedPlace("1", "", "정비구역(국토부)", 37.60, 127.15, frozenset())
         self.assertFalse(decided_zone("5", {"위도": "37.6005", "경도": "127.159"}, "정비구역(국토부)", [generic]))  # 공통 이름은 같은 구역 아님
+
+
+class FeedbackCriteria1210Test(unittest.TestCase):
+    """2026-12-10 알파 '적용해': ① 매도인 잔류 조건 제외 ② 역보다 20m+ 언덕 −2·경고 ③ 추진준비·사전검토 −1·경고."""
+
+    def test_seller_stays_condition_vs_option(self):
+        from naver_land.recommend_rules import seller_stays
+        condition = ["- 매도인이 임차인으로 계속 거주하는 조건 - 토지거래허가 구역",  # 2666077079
+                     "(매도인 잔금과 동시 4억전세로 거주의사 있음/장기간 거주의사 있음)",  # 2663957588
+                     "매도인이 매도 후 전세로 거주하도자 합니다."]
+        option = ["주인이 매매후 전세로도 거주가능 (갭투가능)",
+                  "현 집주인 2년까지 전세35000만원으로 거주할수 있는 갭투자 매물입니다",
+                  "매도인 전세 2억원/또는 월세거주가능"]
+        for text in condition:
+            self.assertEqual(seller_stays({"설명": text}), "조건", text)
+        for text in option:
+            self.assertEqual(seller_stays({"설명": text}), "선택", text)
+        for text in ["집주인 거주 중으로 입주 협의", "현주인 전세로도 가능합니다", ""]:
+            self.assertEqual(seller_stays({"설명": text}), "", text)
+        self.assertEqual(seller_stays(None), "")
+
+    def test_seller_condition_is_dropped(self):
+        from naver_land.recommend import drop_reason
+        card = {"row": {"해당층": "3"}, "detail": {}, "가격": 1, "돈": {"최근연식": False, "남는현금": 1},
+                "매수제한": "가능", "입주": {"입주판정": "일정 안", "세입자": "없음(추정)"}, "매도인잔류": "조건"}
+        rules = {"매수가상한만원": {"구축": 10, "최근연식": 10}}
+        self.assertEqual(drop_reason(card, rules), "매도인이 세입자로 남는 조건")
+        self.assertEqual(drop_reason({**card, "매도인잔류": "선택"}, rules), "")
+        self.assertEqual(drop_reason(card, {**rules, "매도인잔류제외": False}), "")
+
+    def test_hill_penalty_and_caution(self):
+        from naver_land.recommend_rules import hill_caution
+        extra = {"매수제한": "", "연식": None, "최근연식기준": 2010, "로드뷰등급": "", "로드뷰평": "",
+                 "입주": {"입주판정": "일정 안"}, "돈": {"남는현금": 0}, "피드백": ""}
+        def climb_points(climb: str) -> int:
+            return sum(p for p, text in score_items({"역보다높이m": climb}, {}, extra) if "높음" in text or "평지" in text)
+        self.assertEqual(climb_points("28"), -2)
+        self.assertEqual(climb_points("20"), -2)
+        self.assertEqual(climb_points("19"), 0)
+        self.assertEqual(climb_points("5"), 1)
+        self.assertEqual(hill_caution("21"), ["언덕 — 역보다 21m 높아. 로드뷰로 골목 경사·계단부터 확인"])
+        self.assertEqual(hill_caution("19.9"), [])
+        self.assertEqual(hill_caution(""), [])
+
+    def test_very_early_penalty_and_caution(self):
+        from naver_land.recommend_rules import PREP_CAUTION, PRE_REVIEW_CAUTION
+        extra = {"매수제한": "", "연식": None, "최근연식기준": 2010, "로드뷰등급": "", "로드뷰평": "",
+                 "입주": {"입주판정": "일정 안"}, "돈": {"남는현금": 0}, "피드백": ""}
+        def early_points(stage: str) -> int:
+            items = score_items({}, {}, {**extra, "구역": {"이름": "갈현동 434", "유형": "재개발", "단계": stage}})
+            return sum(p for p, text in items if "추진준비" in text)
+        self.assertEqual(early_points("추진준비"), -1)
+        self.assertEqual(early_points("사전검토"), -1)
+        self.assertEqual(early_points("후보지 선정"), 0)
+        self.assertIn(PREP_CAUTION, cautions("갈현동 434", "재개발", "추진 준비"))
+        both = cautions("중동 112", "장기전세주택", "사전검토")
+        self.assertIn(PRE_REVIEW_CAUTION, both)
+        self.assertNotIn(PREP_CAUTION, both)  # 사전검토는 원래 경고 하나만

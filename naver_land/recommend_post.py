@@ -111,13 +111,17 @@ def next_post_id(today: date) -> str:
 
 
 def save_post(cards: list[dict[str, Any]], counts: dict[str, int], today: date, tier_names: dict[int, str],
-              post_id: str | None = None, title: str | None = None) -> Path:
+              post_id: str | None = None, title: str | None = None,
+              extra: list[dict[str, Any]] | None = None) -> Path:
     """글을 쓴다(post_id 없으면 그날 날짜). 같은 글을 다시 돌리면 Chatty 가 채운 칸(결론·한 줄·메모·공지)은
-    같은 매물에 한해 그대로 둔다."""
+    같은 매물에 한해 그대로 둔다. extra = 이미 공개용인 카드(경매 — naver_land.recommend_auction)."""
     day = post_id or today.isoformat()
     previous = load_post(day) or {}
     filled = {c["id"]: c for c in previous.get("cards", [])}
     public = [card_to_public(card, rank) for rank, card in enumerate(cards, start=1)]
+    public = sorted(public + list(extra or []), key=lambda c: c.get("tier") or 99)  # 군 순서 유지(같은 군은 매매 → 경매)
+    for rank, card in enumerate(public, start=1):
+        card["rank"] = rank
     for card in public:
         old = filled.get(card["id"]) or {}
         card.update({k: old.get(k, "") for k in ("verdict", "line", "memo")})

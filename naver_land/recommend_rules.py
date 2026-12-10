@@ -35,6 +35,21 @@ LOCK_IN_SOON = "조합설립인가추진"  # 단계에 이 말이 있으면 인�
 PRE_REVIEW = "사전검토"
 PRE_REVIEW_CAUTION = ("사전검토 단계 — 구역 경계·사업 방식(조합 재개발인지)이 아직 안 정해졌어. "
                       "사전검토는 주민 동의 40%로 시작하는 첫 단계라 경계가 바뀌거나 사업이 멈출 수 있어. 신중히 봐.")
+# 2026-12-10 알파 "적용해"(갈현 434 보류, 상도17·신림 10-10 제외): '추진준비·사전검토'는 감점 −1 + 경고
+VERY_EARLY = re.compile(r"추진\s*준비|사전\s*검토")
+VERY_EARLY_PENALTY = -1
+PREP_CAUTION = ("추진준비 단계 — 주민들이 준비위를 꾸린 정도라 후보지 선정·구역 지정 전이야. "
+                "사업이 시작될지부터 불확실해서 오래 묶일 수 있어.")
+# 2026-12-10 알파 "적용해"(행촌 21m·봉천 28m 제외): 역보다 20m 넘게 높으면 −2 + 로드뷰 경사 확인 경고
+HILL_CLIMB_M = 20
+HILL_PENALTY = -2
+# 2026-12-10 알파 "적용해"(2666077079·2663957588 제외): 매도인이 전세·월세로 남는 '조건'이면 추천에서 뺀다.
+#   바로 못 들어가서 생애최초 대출의 6개월 안 전입과 부딪힌다. '전세로도 가능'처럼 고를 수 있는 건 경고만.
+SELLER_STAYS = re.compile(r"(매도인|집주인|주인|소유자)[^.\n]{0,25}(전세|월세|임차)[^.\n]{0,20}(거주|살)")
+SELLER_STAYS_OPTIONAL_TAIL = re.compile(r"^\s*(가능|할\s*수|하실\s*수)")  # '거주' 바로 뒤: '거주가능'·'거주할수 있는'
+SELLER_STAYS_OPTIONAL_IN = re.compile(r"로도|또는")  # '전세로도 거주'·'전세/또는 월세거주'
+SELLER_STAYS_REASON = "매도인이 세입자로 남는 조건"
+SELLER_STAYS_CAUTION = "매도인이 전세·월세로 남는 선택지가 있는 매물 — 바로 입주(생애최초 6개월 전입) 조건인지 중개사에게 확인"
 # 역 기준(2026-12-02 알파): 600m 넘으면 −1, 환승역 +1, 비선호역(notes 목록) −1
 FAR_STATION_PENALTY = -1
 STATION_PREFS_PATH = PROJECT_ROOT / "config" / "station_prefs.json"
@@ -160,15 +175,48 @@ def lock_in(zone_type: str) -> bool:
     return bool(SMALL_TYPES.search(str(zone_type or "")) or "재건축" in str(zone_type or ""))
 
 
+MOA_TOWN = "모아타운"
+# 2026-12-07 알파 "해줘"(청룡동 1535 피드백): 관리지역(빨간 선) 안이어도 초록 소구역 밖이면 사업 대상이 아니다
+MOA_SUBZONE_CAUTION = "모아타운 — 빨간 선(관리지역) 안이어도 초록 소구역 밖이면 새 아파트 대상이 아니야. 재개발닷컴 지도에서 이 집 소구역부터 확인"
+
+
 def cautions(zone_name: str, zone_type: str, stage: str) -> list[str]:
-    """카드 맨 위에 크게 띄울 경고(점수와 별개): '사전검토' 단계, 중도 하차가 어려운 모아·가로."""
+    """카드 맨 위에 크게 띄울 경고(점수와 별개): '사전검토' 단계, 중도 하차가 어려운 모아·가로, 모아타운 소구역 확인."""
     found = []
+    if MOA_TOWN in f"{zone_name} {zone_type}":
+        found.append(MOA_SUBZONE_CAUTION)
     if PRE_REVIEW in f"{zone_name} {zone_type} {stage}":
         found.append(PRE_REVIEW_CAUTION)
+    elif very_early(zone_name, zone_type, stage):
+        found.append(PREP_CAUTION)
     if lock_in(zone_type):
         soon = " 지금 '조합설립인가 추진 중'이라 인가가 가까워 — 2년 실거주를 채우기 전에 막힐 수 있어." if LOCK_IN_SOON in str(stage) else ""
         found.append(LOCK_IN_CAUTION + soon)
     return found
+
+
+def very_early(zone_name: str, zone_type: str, stage: str) -> bool:
+    """구역이 '추진준비'·'사전검토' 단계인지(2026-12-10 알파 기준 ③)."""
+    return bool(VERY_EARLY.search(f"{zone_name} {zone_type} {stage}"))
+
+
+def hill_caution(climb_m: Any) -> list[str]:
+    """역보다 HILL_CLIMB_M 넘게 높으면 경고 한 줄(2026-12-10 알파 기준 ②). 역도 언덕 위면 못 잡으니 로드뷰로 본다."""
+    climb = _number(climb_m)
+    if climb is None or climb < HILL_CLIMB_M:
+        return []
+    return [f"언덕 — 역보다 {climb:.0f}m 높아. 로드뷰로 골목 경사·계단부터 확인"]
+
+
+def seller_stays(detail: dict[str, Any] | None) -> str:
+    """매도인이 전세·월세로 남는지(2026-12-10 알파 기준 ①). 반환: '조건'(빼기) · '선택'(경고만) · ''(언급 없음)."""
+    text = str((detail or {}).get("설명") or "")
+    match = SELLER_STAYS.search(text)
+    if not match:
+        return ""
+    tail = text[match.end():match.end() + 8]
+    optional = SELLER_STAYS_OPTIONAL_TAIL.search(tail) or SELLER_STAYS_OPTIONAL_IN.search(match.group(0))
+    return "선택" if optional else "조건"
 
 
 SMALL_LAND_SQM: float = 33.0  # 10평 — 알파 "대지가 너무 작다"(2026-12-03, 9.6평 매물)
@@ -219,7 +267,7 @@ def score_items(row: dict[str, Any], detail: dict[str, Any], extra: dict[str, An
     if station_name and station_name in extra.get("비선호역", []):
         add((-1, f"{station_name} — 알파 비선호역"))
     if climb is not None:
-        add((1, f"평지(역과 {climb:.0f}m 차)") if climb <= 10 else (-1, f"역보다 {climb:.0f}m 높음(언덕)") if climb >= 20 else (0, f"역보다 {climb:.0f}m 높음"))
+        add((1, f"평지(역과 {climb:.0f}m 차)") if climb <= 10 else (HILL_PENALTY, f"역보다 {climb:.0f}m 높음(언덕)") if climb >= HILL_CLIMB_M else (0, f"역보다 {climb:.0f}m 높음"))
     if row.get("접근판정") == "감점":
         add((-2, row.get("접근사유") or "역 접근 감점"))
     area = _number(row.get("전용㎡")) or 0
@@ -253,6 +301,8 @@ def score_items(row: dict[str, Any], detail: dict[str, Any], extra: dict[str, An
         add((STATION_RENTAL_PENALTY, "역세권 장기전세 계열 — 임대 비율이 높아 사업성이 낮은 곳이 많아(알파 기준). 사업 방식도 확인 필요"))
     if lock_in(zone.get("유형", "")):
         add((LOCK_IN_PENALTY, "중도 하차 어려움 — 조합설립인가 뒤엔 팔기 어려워 장기 보유용(알파 기준)"))
+    if very_early(zone.get("이름", ""), zone.get("유형", ""), zone.get("단계", "")):
+        add((VERY_EARLY_PENALTY, "추진준비·사전검토 — 극초기라 구역·사업 방식이 안 정해짐(알파 기준)"))
     value = extra.get("가격분석") or {}
     if value.get("compare") == "싼 편":
         add((1, f"대지 평당가가 같은 구역 매물보다 쌈({value['land']:,}만 vs 중앙값 {value['zoneMedian']:,}만)"))

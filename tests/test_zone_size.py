@@ -3,7 +3,7 @@ import json
 import unittest
 from pathlib import Path
 
-from naver_land.zone_size import ZONE_SIZE_PATH, find_size, load_sizes, size_verdict
+from naver_land.zone_size import ZONE_SIZE_PATH, find_size, general_sale_item, load_sizes, size_verdict
 
 
 def entry(plan=None, now=None, scope="사업 단위", words=("테스트동 1-1",)):
@@ -94,6 +94,29 @@ class UnknownAndMatchTest(unittest.TestCase):
             self.assertTrue(item.get("포함"), item)
             self.assertTrue(item.get("출처"), item)
             self.assertIn(item.get("범위"), ("사업 단위", "모아타운 전체"), item)
+
+
+class GeneralSaleTest(unittest.TestCase):
+    """2026-12-07 알파: 일반분양이 공급의 20% 미만이면 감점(제외는 안 함)."""
+
+    def test_below_20_percent_is_penalized(self):
+        item = general_sale_item({"이름": "신림5구역", "일반분양%": 19.6})
+        self.assertEqual(item[0], -2)
+        self.assertIn("20% 미만", item[1])
+
+    def test_20_percent_or_unknown_is_not_penalized(self):
+        self.assertIsNone(general_sale_item({"이름": "가", "일반분양%": 20}))
+        self.assertIsNone(general_sale_item({"이름": "가"}))
+        self.assertIsNone(general_sale_item({"이름": "가", "일반분양%": "모름"}))
+        self.assertIsNone(general_sale_item(None))
+
+    def test_rules_override_limit(self):
+        self.assertEqual(general_sale_item({"이름": "가", "일반분양%": 25}, {"일반분양기준": {"감점미만%": 30}})[0], -2)
+
+    def test_real_config_has_ratios(self):
+        sizes = load_sizes(ZONE_SIZE_PATH)
+        found = find_size("서울 관악구 신림동 신림5구역 신속통합기획 기획완료", sizes)
+        self.assertEqual(general_sale_item(found)[0], -2)
 
 
 if __name__ == "__main__":
