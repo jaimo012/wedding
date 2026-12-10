@@ -25,6 +25,7 @@ from typing import Any
 
 from auction.court_docs import doc_path
 from auction.doc_analysis import analyze
+from naver_land.duplicates import mark_duplicates
 from naver_land.price_analysis import analyze as price_value
 from naver_land.price_analysis import zone_land_medians
 from naver_land.site_vault import Sealer, build_vault, full_address
@@ -517,6 +518,8 @@ def main() -> int:
     assign_tiers([*villa, *auction, *gone])
     for item in [*villa, *auction, *gone]:
         apply_zone_flags(item)
+    # 같은 집을 여러 중개사가 올린 매물을 묶는다(2026-12-09 알파). 지번을 잠그기 전에 해야 지번으로 비교할 수 있다.
+    mark_duplicates(villa)
     # 매물 지번은 공개로 싣지 않는다 — '시트 연결'한 브라우저만 풀리게 잠근다(naver_land.site_vault, 경매 주소는 법원 공개라 그대로)
     secret = feedback_secret()
     sealer = Sealer(secret) if secret else None

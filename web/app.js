@@ -386,8 +386,41 @@
   function findItem(id) { return allItems().find((i) => i.id === id) || data.gone.find((i) => i.id === id) || null; }
   function baseItems() {
     if (ui.tab === "fav") return [...allItems(), ...data.gone].filter((item) => fav[item.id]);
-    if (ui.tab === "all") return allItems();
-    return data[ui.tab] || [];
+    if (ui.tab === "all") return collapseDuplicates(allItems());
+    return ui.tab === "villa" ? collapseDuplicates(data.villa || []) : data[ui.tab] || [];
+  }
+  /** 같은 집을 여러 중개사가 올린 매물(dupGroup, publish_site 가 붙임)은 대표 1건만 남긴다(2026-12-09 알파).
+   *  대표: 내가 검토·보류한 것 → 제외하지 않은 것 중 dupRank 가 가장 작은 것 → 전부 제외했으면 dupRank 0. */
+  let dupIndex = null; // 묶음 이름 → 매물들(데이터가 바뀌면 data 객체가 새로 생겨 다시 만든다)
+  let dupIndexFor = null;
+  function duplicateMembers(item) {
+    if (!item.dupGroup) return [];
+    if (dupIndexFor !== data) {
+      dupIndex = new Map();
+      for (const other of data.villa || []) if (other.dupGroup) dupIndex.set(other.dupGroup, [...(dupIndex.get(other.dupGroup) || []), other]);
+      dupIndexFor = data;
+    }
+    return [...(dupIndex.get(item.dupGroup) || [])];
+  }
+  function collapseDuplicates(items) {
+    const shown = new Set();
+    const seen = new Set();
+    for (const item of items) {
+      if (!item.dupGroup || seen.has(item.dupGroup)) continue;
+      seen.add(item.dupGroup);
+      const members = duplicateMembers(item).sort((a, b) => (a.dupRank ?? 0) - (b.dupRank ?? 0));
+      // 내가 검토·보류한 매물이 있으면 그걸 대표로(판단한 카드가 숨지 않게), 없으면 제외 안 한 것 중 순서가 앞선 것
+      shown.add((members.find((m) => [PICK, HOLD].includes(decisionOf(m))) || members.find((m) => decisionOf(m) !== DROP) || members[0]).id);
+    }
+    return items.filter((item) => !item.dupGroup || shown.has(item.id));
+  }
+  function duplicateNote(item) {
+    const others = duplicateMembers(item).filter((other) => other.id !== item.id);
+    if (!others.length) return null;
+    return el("div", { class: "reason" }, `같은 집 다른 중개사 매물 ${others.length}건: `,
+      ...others.flatMap((other, index) => [index ? " · " : null,
+        other.link ? el("a", { href: other.link, target: "_blank", rel: "noopener" }, manwonLabel(other.priceManwon)) : manwonLabel(other.priceManwon),
+        decisionOf(other) !== "미정" ? ` (${decisionOf(other)})` : null]));
   }
   function inBand(bands, label, value) {
     const band = bands.find((b) => b[0] === label);
@@ -864,6 +897,7 @@
       el("h3", { text: item.title || item.dong }),
       addressRow(item),
       el("div", { class: "price" }, priceText(item)),
+      duplicateNote(item),
       (item.priceHistory || []).length > 1 ? el("div", { class: "reason", text: `가격 이력 ${historyLine(item)}` }) : null,
       item.value?.land || item.value?.area ? el("div", { class: "reason", text: item.value.text }) : null,
       /사전검토/.test(`${item.zoneName || ""} ${item.zoneType || ""} ${item.zoneStage || ""}`)
